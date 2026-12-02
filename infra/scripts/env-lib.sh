@@ -65,6 +65,9 @@ build_context_flags() {
   if [[ -n "${AURORA_AUTO_PAUSE_MINUTES:-}" && "${AURORA_AUTO_PAUSE_MINUTES}" != "0" ]]; then
     CONTEXT_FLAGS+=(-c "aurora_auto_pause_minutes=$AURORA_AUTO_PAUSE_MINUTES")
   fi
+  if [[ "${CONTAINER_INSIGHTS:-true}" == "false" ]]; then
+    CONTEXT_FLAGS+=(-c container_insights=false)
+  fi
   if [[ -n "${API_DESIRED_COUNT:-}" ]]; then
     CONTEXT_FLAGS+=(-c "api_desired_count=$API_DESIRED_COUNT")
   fi

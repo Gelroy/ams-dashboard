@@ -172,6 +172,18 @@ def test_api_desired_count_is_configurable():
     template.has_resource_properties("AWS::ECS::Service", {"DesiredCount": 0})
 
 
+def test_container_insights_is_on_unless_switched_off(prod_template):
+    prod_template.has_resource_properties(
+        "AWS::ECS::Cluster",
+        {"ClusterSettings": [{"Name": "containerInsights", "Value": "enabled"}]},
+    )
+    template = synth({**DOMAIN_CONTEXT, "container_insights": "false"}, stack_name="Quiet")
+    template.has_resource_properties(
+        "AWS::ECS::Cluster",
+        {"ClusterSettings": [{"Name": "containerInsights", "Value": "disabled"}]},
+    )
+
+
 def test_auto_pause_minutes_validated():
     with pytest.raises(ValueError, match="aurora_auto_pause_minutes"):
         synth({"create_vpc": "true", "aurora_auto_pause_minutes": "2"})

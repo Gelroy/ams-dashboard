@@ -250,6 +250,12 @@ class AmsDashboardStack(cdk.Stack):
         if auto_pause_minutes and not 5 <= auto_pause_minutes <= 1440:
             raise ValueError("aurora_auto_pause_minutes must be 0 (off) or between 5 and 1440.")
         api_desired_count = int(self.node.try_get_context("api_desired_count") or 1)
+        # Container Insights v2 publishes ~40-60 custom CloudWatch metrics per
+        # cluster (~$8/mo). On by default; `-c container_insights=false` turns
+        # it off for dev copies where nobody watches the per-task charts.
+        container_insights = (
+            str(self.node.try_get_context("container_insights") or "true").lower() != "false"
+        )
         portal_enabled = str(self.node.try_get_context("portal_enabled") or "").lower() == "true"
         portal_staff_domains = str(
             self.node.try_get_context("portal_staff_email_domains") or "imt.ca"
@@ -617,7 +623,11 @@ class AmsDashboardStack(cdk.Stack):
             self,
             "Cluster",
             vpc=vpc,
-            container_insights_v2=ecs.ContainerInsights.ENABLED,
+            container_insights_v2=(
+                ecs.ContainerInsights.ENABLED
+                if container_insights
+                else ecs.ContainerInsights.DISABLED
+            ),
         )
 
         log_group = logs.LogGroup(
