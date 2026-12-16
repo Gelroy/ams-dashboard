@@ -4,6 +4,8 @@
 # Local env / secrets
 .env
 .env.local
+# Per-machine additions to an environment file (personal addresses)
+infra/environments/*.local.env
 
 # Editors
 .idea/

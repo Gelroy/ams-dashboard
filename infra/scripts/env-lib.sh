@@ -6,6 +6,9 @@
 #   load_env <name>        → exports AWS_PROFILE/AWS_REGION/STACK/… from
 #                            infra/environments/<name>.env and verifies the
 #                            caller identity's account matches AWS_ACCOUNT_ID.
+#                            Then reads <name>.local.env if it exists: the
+#                            place for values that must not be committed
+#                            (personal addresses). Git ignores it.
 #   build_context_flags    → fills the CONTEXT_FLAGS array with the -c flags
 #                            that reproduce the environment for cdk.
 
@@ -21,6 +24,12 @@ load_env() {
 
   # shellcheck disable=SC1090
   set -a; source "$file"; set +a
+  local private="$ENV_DIR/$name.local.env"
+  if [[ -f "$private" ]]; then
+    # shellcheck disable=SC1090
+    set -a; source "$private"; set +a
+    echo "✓ also read $name.local.env (not in git)"
+  fi
   DEPLOY_ENV="$name"
 
   for required in AWS_PROFILE AWS_REGION AWS_ACCOUNT_ID STACK ENVIRONMENT; do
@@ -78,6 +87,9 @@ build_context_flags() {
     fi
     if [[ -n "${PORTAL_EMAIL_FROM:-}" ]]; then
       CONTEXT_FLAGS+=(-c "portal_email_from=$PORTAL_EMAIL_FROM")
+    fi
+    if [[ -n "${PORTAL_EMAIL_ALLOW:-}" ]]; then
+      CONTEXT_FLAGS+=(-c "portal_email_allow=$PORTAL_EMAIL_ALLOW")
     fi
     if [[ -n "${SUPPORT_NOTIFY_EMAILS:-}" ]]; then
       CONTEXT_FLAGS+=(-c "support_notify_emails=$SUPPORT_NOTIFY_EMAILS")

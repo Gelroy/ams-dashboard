@@ -825,7 +825,8 @@ five unit tests, three of whose guards were mutation-checked.
 does something they can see on a ticket. The same switch as the report
 emails decides whether anything is really sent: `PORTAL_EMAIL_FROM` set
 means Amazon SES, unset means nothing is sent and each intended email is
-only recorded. `personal-dev` is unset.
+only recorded. `personal-dev` sends, to one allowed address only (see
+"Real sending" below).
 
 **What an email says.** The ticket number, its status and a link, and
 nothing else: never the subject, a message or a file. The reader signs
@@ -878,8 +879,43 @@ mutation-checked: sixteen removals each failed a test; the seventeenth
 removing one of the two changes nothing.
 
 Deployed to `personal-dev` 2026-12-16: migration `support.0002` applied,
-live smoke 88/88. In `personal-dev` no email is sent; the smoke check
-reads the recorded trail. A real send has not been tried.
+live smoke 88/88. At that point `personal-dev` sent nothing; real
+sending was turned on later the same day (below).
+
+**Real sending in `personal-dev` (2026-12-16).** Turned on, limited to
+one address.
+
+- *Sender.* `support@ams-dev.getshaking.live`. The domain
+  `ams-dev.getshaking.live` is a verified SES identity (Easy DKIM, three
+  CNAME records in the `getshaking.live` zone, made by hand with the CLI,
+  not by the stack).
+- *Why a limit is needed.* SES in this account is out of the sandbox (it
+  also sends for another project), so it will deliver to any address.
+  The seeded customers are made up. An email to one of them would bounce
+  or reach a stranger, and bounces count against the whole account.
+- *The limit.* `PORTAL_EMAIL_ALLOW` (context `portal_email_allow`) lists
+  the only addresses email may go to. It is enforced twice: the app
+  records everyone else as not sent (`api/portal/outbound.py`, used by
+  report emails and ticket emails), and the API's `ses:SendEmail`
+  permission carries a `ses:Recipients` condition for the same list, so
+  SES itself refuses anyone else. Empty means no limit, which is what a
+  real environment wants.
+- *Where the address lives.* In `infra/environments/personal-dev.local.env`,
+  which git ignores, because this repository is public. That file sets
+  `PORTAL_EMAIL_FROM`, `PORTAL_EMAIL_ALLOW` and `SUPPORT_NOTIFY_EMAILS`
+  together. `deploy.sh` and `run-task.sh` read it after the committed
+  file. Without it a deploy turns sending off again.
+- *To turn it off.* Delete or rename the local file and deploy.
+- *First real send.* The live smoke run (89/89) opened a ticket as a
+  made-up customer. Two emails reached the allowed inbox ("New ticket
+  from …" and "… added a file"), DKIM-signed, not in spam. The reply to
+  the made-up customer was recorded as not sent. Each smoke run now
+  sends those two emails.
+- *Not tried.* A customer-side email to a real inbox (no portal user has
+  the allowed address), and the report-approved email for real.
+- *Tests.* Three more API tests (291), three more CDK tests (49), one
+  more live smoke check ("no ticket email actually leaves for the
+  made-up customer"). Eight guards mutation-checked, all eight caught.
 
 **Decisions worth a second look before real customers.** Customer names
 appear in the subject of emails to the support mailbox. The quiet period

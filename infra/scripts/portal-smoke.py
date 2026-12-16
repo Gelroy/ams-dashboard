@@ -543,6 +543,11 @@ def main() -> int:
                 st == 200 and [(n["email"], n["reason"]) for n in to_customer] == [(customer_email, "reply")]
                 and to_customer[0]["status"] in ("logged", "sent"),
                 f"{st} {[(n['audience'], n['reason'], n['status']) for n in trail]}")
+        # The smoke customer is made up. Where real sending is on, the
+        # allow list (PORTAL_EMAIL_ALLOW) has to hold their email back.
+        s.check("no ticket email actually leaves for the made-up customer",
+                bool(to_customer) and all(n["status"] != "sent" for n in to_customer),
+                f"{[(n['status'], n['detail']) for n in to_customer]}")
         st, other_trail = dash.call("GET", f"{ST}{(theirs_t or {}).get('id')}/", token=staff_token)
         s.check("another customer's ticket was not announced to this customer",
                 st == 200

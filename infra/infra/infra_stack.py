@@ -113,6 +113,13 @@ Optional context:
                               Unset (default): nothing is sent — intended
                               recipients are only recorded. Ticket emails
                               (below) use the same sender and switch.
+  - portal_email_allow      : comma-separated addresses that are the only
+                              ones email may be sent to. For environments
+                              whose users are made up: the app records
+                              everyone else as "not sent", and the API's
+                              ses:SendEmail permission is limited to these
+                              recipients as well. Unset (default): no
+                              restriction. Needs portal_email_from.
   - support_notify_emails   : comma-separated staff mailbox(es) told when a
                               customer opens a ticket or replies to an
                               unassigned one. Unset (default): staff are
@@ -273,6 +280,16 @@ class AmsDashboardStack(cdk.Stack):
         portal_email_from = str(self.node.try_get_context("portal_email_from") or "").strip()
         if portal_email_from and not portal_enabled:
             raise ValueError("portal_email_from needs portal_enabled=true.")
+        portal_email_allow = [
+            e.strip().lower()
+            for e in str(self.node.try_get_context("portal_email_allow") or "").split(",")
+            if e.strip()
+        ]
+        if portal_email_allow and not portal_email_from:
+            raise ValueError("portal_email_allow needs portal_email_from.")
+        for address in portal_email_allow:
+            if "@" not in address or " " in address or "*" in address:
+                raise ValueError(f"portal_email_allow: '{address}' is not an email address.")
         support_notify_emails = [
             e.strip().lower()
             for e in str(self.node.try_get_context("support_notify_emails") or "").split(",")
@@ -699,6 +716,7 @@ class AmsDashboardStack(cdk.Stack):
                     "REPORTS_BUCKET": reports_bucket.bucket_name,
                     "PORTAL_EMAIL_MODE": "ses" if portal_email_from else "log",
                     "PORTAL_EMAIL_FROM": portal_email_from,
+                    "PORTAL_EMAIL_ALLOW": ",".join(portal_email_allow),
                     "SUPPORT_NOTIFY_EMAILS": ",".join(support_notify_emails),
                     # Only used for the link in ticket emails to staff.
                     "DASHBOARD_HOST": domain_name,
@@ -829,11 +847,18 @@ class AmsDashboardStack(cdk.Stack):
             reports_bucket.grant_put(api_service.task_definition.task_role)
             reports_bucket.grant_read(api_service.task_definition.task_role)
             if portal_email_from:
+                send_conditions = {"StringEquals": {"ses:FromAddress": portal_email_from}}
+                if portal_email_allow:
+                    # Second lock behind the app's own check: SES refuses
+                    # any message with a recipient outside the list.
+                    send_conditions["ForAllValues:StringEqualsIgnoreCase"] = {
+                        "ses:Recipients": portal_email_allow
+                    }
                 api_service.task_definition.task_role.add_to_principal_policy(
                     iam.PolicyStatement(
                         actions=["ses:SendEmail"],
                         resources=["*"],
-                        conditions={"StringEquals": {"ses:FromAddress": portal_email_from}},
+                        conditions=send_conditions,
                     )
                 )
             if portal_host and hosted_zone is not None:

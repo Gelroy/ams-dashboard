@@ -439,6 +439,45 @@ def test_support_mailbox_reaches_the_containers_without_widening_ses():
     assert stmt["Condition"] == {"StringEquals": {"ses:FromAddress": "support@ams.example.com"}}
 
 
+def test_email_may_go_to_anyone_unless_an_allow_list_is_set(dev_template):
+    assert _api_env(dev_template)["PORTAL_EMAIL_ALLOW"] == {""}
+
+
+def test_an_allow_list_limits_who_ses_may_send_to():
+    template = synth(
+        {
+            **DOMAIN_CONTEXT,
+            "portal_email_from": "support@ams.example.com",
+            "portal_email_allow": "Me@home.example.com, other@home.example.com",
+        }
+    )
+    assert _api_env(template)["PORTAL_EMAIL_ALLOW"] == {
+        "me@home.example.com,other@home.example.com"
+    }
+    (stmt,) = _statements(template, "ses:")
+    assert stmt["Action"] == "ses:SendEmail"
+    assert stmt["Condition"] == {
+        "StringEquals": {"ses:FromAddress": "support@ams.example.com"},
+        "ForAllValues:StringEqualsIgnoreCase": {
+            "ses:Recipients": ["me@home.example.com", "other@home.example.com"]
+        },
+    }
+
+
+def test_an_allow_list_needs_a_sender_and_whole_addresses():
+    with pytest.raises(ValueError, match="portal_email_allow needs portal_email_from"):
+        synth({**DOMAIN_CONTEXT, "portal_email_allow": "me@home.example.com"})
+    for bad in ("home.example.com", "*@home.example.com"):
+        with pytest.raises(ValueError, match="not an email address"):
+            synth(
+                {
+                    **DOMAIN_CONTEXT,
+                    "portal_email_from": "support@ams.example.com",
+                    "portal_email_allow": bad,
+                }
+            )
+
+
 def test_support_mailbox_must_be_addresses_and_needs_the_portal():
     with pytest.raises(ValueError, match="not an email address"):
         synth({**DOMAIN_CONTEXT, "support_notify_emails": "support"})

@@ -21,6 +21,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from portal.models import PortalAccountStatus
+from portal.outbound import HELD_BACK, held_back
 from portal.tests import (  # noqa: F401 — fake_jwks and tenants are fixtures
     client,
     fake_jwks,
@@ -340,6 +341,27 @@ def test_a_failed_send_is_recorded_and_the_reply_still_lands(tenants, told, sett
     # A failed attempt does not count as having told them.
     Ticket.objects.filter(pk=ticket.pk).update(customer_unread=True)
     assert len(told(lambda: services.add_comment(ticket, STAFF, body="Again"))) == 1
+
+
+def test_an_allow_list_is_the_only_place_email_goes(tenants, told, outbox, settings):
+    """Dev has made-up customers: only listed addresses are really sent to."""
+    settings.PORTAL_EMAIL_ALLOW = ["support@imt.ca"]
+    r = {}
+    opened = told(lambda: r.update(t=open_as(tenants["acct_a"])))
+    assert [(n.email, n.status) for n in opened] == [("support@imt.ca", "sent")]
+    replied = told(lambda: services.add_comment(r["t"], STAFF, body="Reply"))
+    assert [(n.email, n.status, n.detail) for n in replied] == [
+        ("ann@alpha.example.com", "logged", HELD_BACK)
+    ]
+    assert [m["Destination"]["ToAddresses"] for m in outbox] == [["support@imt.ca"]]
+
+
+def test_the_allow_list_ignores_case_and_is_off_when_empty(settings):
+    settings.PORTAL_EMAIL_ALLOW = ["me@home.example.com"]
+    assert held_back(" Me@Home.example.com ") == ""
+    assert held_back("you@home.example.com") == HELD_BACK
+    settings.PORTAL_EMAIL_ALLOW = []
+    assert held_back("anyone@anywhere.example.com") == ""
 
 
 def test_a_crash_while_notifying_never_breaks_the_ticket_action(tenants, told, monkeypatch):

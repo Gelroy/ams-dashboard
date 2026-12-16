@@ -23,9 +23,18 @@ the company account (or vice versa).
 | `PORTAL_ENABLED` | `true` creates the customer Cognito pool and `portal.<DOMAIN_NAME>` |
 | `PORTAL_STAFF_EMAIL_DOMAINS` | Comma-separated domains never invited as customers (default `imt.ca`) |
 | `PORTAL_EMAIL_FROM` | Sender for customer emails ("your report is ready"). Must be a verified SES identity. Unset = nothing is sent; recipients are only recorded |
+| `PORTAL_EMAIL_ALLOW` | Comma-separated addresses that are the only ones email may be sent to. For environments with made-up users: everyone else is recorded as not sent, and the API's permission to send is limited to the same list. Unset = no restriction. Needs `PORTAL_EMAIL_FROM` |
 | `SUPPORT_NOTIFY_EMAILS` | Comma-separated staff mailbox(es) told about new tickets and customer replies. Unset = staff are not emailed about tickets. Sent from `PORTAL_EMAIL_FROM`; while that is unset nothing is sent, only recorded |
 | `REPORTS_SCHEDULE_DAY` | Day of the month (1-28) on which last month's draft reports are created automatically, 09:00 UTC. Unset = no schedule; generate from the Reports screen |
 | `REPORTS_AI_SUMMARY` | `true` adds a secret for an Anthropic API key and lets reports ask Claude to draft the ticket summary. Off until the key is put into the secret. Sends ticket figures and titles to api.anthropic.com |
 
 Files are plain `KEY=value` lines (sourced by bash) — no quotes needed, no
 secrets allowed.
+
+## Values that must not be committed
+
+`deploy.sh` and `run-task.sh` also read `<name>.local.env` next to the
+environment file when it exists. Git ignores it. Use it for values that
+do not belong in a public repository, such as a personal address in
+`PORTAL_EMAIL_ALLOW` or `SUPPORT_NOTIFY_EMAILS`. It is read second, so it
+can add to or override the committed file.

@@ -30,7 +30,9 @@ Quiet period
 
 PORTAL_EMAIL_MODE decides whether anything is really sent ("ses") or
 only recorded ("log", the default). Either way each email is a
-TicketNotification row, which staff see on the ticket.
+TicketNotification row, which staff see on the ticket. When
+PORTAL_EMAIL_ALLOW lists addresses, only those are really sent to
+(portal/outbound.py).
 
 Nothing here may break a ticket action: every failure is logged and
 swallowed.
@@ -46,6 +48,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from portal.models import PortalAccount, PortalAccountStatus
+from portal.outbound import held_back
 from portal.services import is_staff_domain
 from reports.models import NotificationStatus
 
@@ -167,6 +170,9 @@ def staff_message(ticket: Ticket, reason: str) -> tuple[str, str]:
 def _deliver(to: str, subject: str, body: str) -> tuple[str, str]:
     if settings.PORTAL_EMAIL_MODE != "ses":
         return NotificationStatus.LOGGED, "Email sending is off (PORTAL_EMAIL_MODE=log)."
+    held = held_back(to)
+    if held:
+        return NotificationStatus.LOGGED, held
     try:
         boto3.client("sesv2", region_name=settings.COGNITO_REGION or None).send_email(
             FromEmailAddress=settings.PORTAL_EMAIL_FROM,

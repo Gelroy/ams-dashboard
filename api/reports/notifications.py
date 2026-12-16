@@ -6,7 +6,9 @@ to the portal, where the reader has to sign in.
 PORTAL_EMAIL_MODE
   log   (default) record who would have been emailed; send nothing. Used
         wherever recipients are synthetic or SES is not set up.
-  ses   send through Amazon SES from PORTAL_EMAIL_FROM.
+  ses   send through Amazon SES from PORTAL_EMAIL_FROM. If
+        PORTAL_EMAIL_ALLOW lists addresses, only those are sent to; the
+        rest are recorded as not sent (portal/outbound.py).
 
 Recipients are the customer's *active* portal users who have the "AMS
 report" box ticked on the Customer Detail users table.
@@ -20,6 +22,7 @@ import boto3
 from django.conf import settings
 
 from portal.models import PortalAccount, PortalAccountStatus
+from portal.outbound import held_back
 
 from .context import period_label
 from .models import NotificationStatus, Report, ReportNotification
@@ -65,7 +68,10 @@ def send_report_available(report: Report) -> list[ReportNotification]:
     results = []
     for account in recipients(report):
         status, detail = NotificationStatus.LOGGED, "Email sending is off (PORTAL_EMAIL_MODE=log)."
-        if mode == "ses":
+        held = held_back(account.email_lower) if mode == "ses" else ""
+        if held:
+            detail = held
+        elif mode == "ses":
             try:
                 boto3.client("sesv2", region_name=settings.COGNITO_REGION or None).send_email(
                     FromEmailAddress=settings.PORTAL_EMAIL_FROM,

@@ -325,6 +325,28 @@ def test_ses_mode_sends_a_link_and_never_the_report(world, settings, monkeypatch
     assert report.notifications.get().status == NotificationStatus.SENT
 
 
+def test_an_allow_list_holds_back_report_emails_to_everyone_else(world, settings, monkeypatch):
+    settings.PORTAL_EMAIL_MODE = "ses"
+    settings.PORTAL_EMAIL_FROM = "reports@ams.example.com"
+    settings.PORTAL_EMAIL_ALLOW = ["someone@else.example.com"]
+    calls = []
+
+    class FakeSes:
+        def send_email(self, **kw):
+            calls.append(kw)
+
+    monkeypatch.setattr(notifications.boto3, "client", lambda name, **kw: FakeSes())
+    report = approved(world["org_a"])
+    note = report.notifications.get()
+    assert calls == []
+    assert note.email == "ann@alpha.example.com"
+    assert note.status == NotificationStatus.LOGGED and "PORTAL_EMAIL_ALLOW" in note.detail
+
+    settings.PORTAL_EMAIL_ALLOW = ["ann@alpha.example.com"]
+    assert [n.status for n in notifications.send_report_available(report)] == ["sent"]
+    assert len(calls) == 1
+
+
 def test_a_mail_failure_does_not_undo_the_approval(world, settings, monkeypatch):
     settings.PORTAL_EMAIL_MODE = "ses"
     settings.PORTAL_EMAIL_FROM = "reports@ams.example.com"
@@ -344,6 +366,7 @@ def test_email_mode_is_log_unless_a_sender_is_configured():
     from ams_dashboard import settings as real
 
     assert real.PORTAL_EMAIL_MODE == "log"
+    assert real.PORTAL_EMAIL_ALLOW == []
 
 
 # ── 4. Roles ───────────────────────────────────────────────────────────
