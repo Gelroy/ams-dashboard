@@ -25,8 +25,10 @@ const API_BASE = '/api'
 const AUTH_PATHS = new Set(['/auth/login', '/auth/challenge', '/auth/refresh'])
 
 function buildHeaders(init: RequestInit | undefined, token: string | null): HeadersInit {
+  // A file upload must let the browser write its own multipart Content-Type.
+  const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData
   return {
-    'Content-Type': 'application/json',
+    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(init?.headers ?? {}),
@@ -79,11 +81,15 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /** Like request(), for endpoints that answer with a file (report PDFs).
  *  Goes through the same bearer token + silent-refresh path, so a PDF is
  *  never fetched by a plain link the browser could open without auth. */
-export async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
+export async function requestBlob(
+  path: string,
+  init?: RequestInit,
+  accept = 'application/pdf',
+): Promise<Blob> {
   const call = (token: string | null) =>
     fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { ...buildHeaders(init, token), Accept: 'application/pdf' },
+      headers: { ...buildHeaders(init, token), Accept: accept },
     })
   let r = await call(getToken())
   if (r.status === 401) {

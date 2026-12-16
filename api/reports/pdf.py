@@ -11,6 +11,7 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
     BaseDocTemplate,
     Frame,
@@ -69,6 +70,36 @@ STYLES = {
 }
 
 
+_CELL_PADDING = 10  # left + right, matching the table style below
+
+
+def _column_widths(rows: list[list[str]], columns: int, width: float) -> list[float]:
+    """Share the table width so that no word is ever broken across lines
+    when that is possible at all. Each column gets at least its longest
+    single word (headings measured in bold); what is left over goes to the
+    columns that would otherwise have to wrap whole phrases."""
+
+    def measure(text: str, heading: bool) -> float:
+        font = STYLES["cell_head" if heading else "cell"]
+        return stringWidth(text.replace("**", ""), font.fontName, font.fontSize)
+
+    least, natural = [0.0] * columns, [0.0] * columns
+    for i, row in enumerate(rows):
+        for c, text in enumerate(row[:columns]):
+            words = text.split() or [""]
+            least[c] = max(least[c], max(measure(w, i == 0) for w in words) + _CELL_PADDING)
+            natural[c] = max(natural[c], measure(text, i == 0) + _CELL_PADDING)
+    least = [max(x, 24.0) for x in least]
+    natural = [max(n, m) for n, m in zip(natural, least, strict=True)]
+
+    if sum(natural) <= width:  # everything fits on one line: just fill the width
+        return [width * n / sum(natural) for n in natural]
+    if sum(least) >= width:  # too many columns to honour every word
+        return [width * m / sum(least) for m in least]
+    spare, wanted = width - sum(least), [n - m for n, m in zip(natural, least, strict=True)]
+    return [m + spare * w / sum(wanted) for m, w in zip(least, wanted, strict=True)]
+
+
 def _table(rows: list[list[str]], width: float) -> Table:
     columns = max(len(r) for r in rows)
     data = []
@@ -76,13 +107,7 @@ def _table(rows: list[list[str]], width: float) -> Table:
         style = STYLES["cell_head"] if i == 0 else STYLES["cell"]
         padded = row + [""] * (columns - len(row))
         data.append([Paragraph(inline(c), style) for c in padded])
-    # Share the width in proportion to each column's longest cell, within
-    # limits, so short columns stay narrow and names are not wrapped.
-    weights = [
-        min(36, max(8, *(len(row[c]) + 3 for row in rows if c < len(row))))
-        for c in range(columns)
-    ]
-    widths = [width * w / sum(weights) for w in weights]
+    widths = _column_widths(rows, columns, width)
     table = Table(data, colWidths=widths, repeatRows=1, hAlign="LEFT")
     table.setStyle(
         TableStyle(

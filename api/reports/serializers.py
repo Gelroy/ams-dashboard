@@ -128,11 +128,12 @@ class ReportDetailSerializer(ReportListSerializer):
         fields = [
             *ReportListSerializer.Meta.fields,
             "template", "sections", "issues", "recipients", "notifications", "pdf_size",
-            "pdf_sha256", "ai_summary", "can_write_ai_summary",
+            "pdf_sha256", "ai_summary", "can_write_ai_summary", "downloads",
         ]
 
     ai_summary = serializers.SerializerMethodField()
     can_write_ai_summary = serializers.SerializerMethodField()
+    downloads = serializers.SerializerMethodField()
 
     def get_issues(self, obj):
         return services.issues(obj)
@@ -146,6 +147,18 @@ class ReportDetailSerializer(ReportListSerializer):
 
     def get_can_write_ai_summary(self, obj):
         return services.can_write_ai_summary(obj)
+
+    def get_downloads(self, obj):
+        """Who opened the report in the portal: one row per customer user,
+        with how often and when last."""
+        seen: dict[str, dict] = {}
+        for d in obj.downloads.all():  # newest first
+            row = seen.setdefault(
+                d.email, {"email": d.email, "count": 0, "last_at": d.downloaded_at}
+            )
+            row["count"] += 1
+            row["first_at"] = d.downloaded_at
+        return list(seen.values())
 
     def get_recipients(self, obj):
         from .notifications import recipients

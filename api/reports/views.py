@@ -24,6 +24,7 @@ from .models import (
     MetricsDelivery,
     MetricsKey,
     Report,
+    ReportDownload,
     ReportStatus,
     ReportTemplate,
     TicketSync,
@@ -325,6 +326,14 @@ class ReportViewSet(
         with_metrics = set(
             MetricsDelivery.objects.filter(period=period).values_list("organization_id", flat=True)
         )
+        opened: dict = {}
+        for report_id, _email in (
+            ReportDownload.objects.filter(report__period=period)
+            .values_list("report_id", "email")
+            .order_by()
+            .distinct()
+        ):
+            opened[report_id] = opened.get(report_id, 0) + 1
         with_tickets = dict(
             TicketSync.objects.filter(period=period).values_list("organization_id", "ticket_count")
         )
@@ -355,6 +364,7 @@ class ReportViewSet(
                             "status": report.status,
                             "generated_at": report.generated_at,
                             "approved_at": report.approved_at,
+                            "opened_by": opened.get(report.id, 0),
                         }
                         if report
                         else None

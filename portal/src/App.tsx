@@ -8,6 +8,8 @@ import { LoginPage } from './pages/LoginPage'
 import { MfaSetupPage } from './pages/MfaSetupPage'
 import { MfaVerifyPage } from './pages/MfaVerifyPage'
 import { NewPasswordPage } from './pages/NewPasswordPage'
+import { TicketPage } from './pages/TicketPage'
+import { TicketsPage } from './pages/TicketsPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   return getToken() ? <>{children}</> : <Navigate to="/login" replace />
@@ -33,6 +35,22 @@ export default function App() {
         element={
           <RequireAuth>
             <DocumentsPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/tickets"
+        element={
+          <RequireAuth>
+            <TicketsPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/tickets/:id"
+        element={
+          <RequireAuth>
+            <TicketPage />
           </RequireAuth>
         }
       />

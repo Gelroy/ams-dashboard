@@ -27,6 +27,8 @@ const sections: NavSection[] = [
     label: 'Operations',
     items: [
       { to: '/patch-execution', label: 'Patch Execution' },
+      { to: '/tickets', label: 'Tickets' },
+      { to: '/notices', label: 'Notices' },
       { to: '/reports', label: 'Reports' },
     ],
   },

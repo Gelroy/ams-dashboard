@@ -133,9 +133,10 @@ invited)`. Mandatory MFA is recommended for the customer pool.
   "upload a PDF" to generated monthly reports: editable templates with
   tags, draft → approved workflow, PDF in S3, portal Documents screen,
   email on approval (the `ams_report` flag picks recipients). See §11.
-- **Phase 3 — Tickets & alerts.** Ticket / comment / attachment models,
-  status workflow, staff queue view inside the dashboard, portal create
-  + thread view, optional JIRA mirror; dashboard-pushed alerts.
+- **Phase 3 — Tickets & alerts.** First version built 2026-12-15: tickets
+  with a thread, files and a status workflow, a staff queue in the
+  dashboard, and notices staff post to a customer. See §12. Not yet: the
+  JIRA mirror, email, SLAs.
 - **Phase 4 — Move home.** Deploy the same stack to the company account
   (real orgs/users already there; portal tables start empty), invite
   real users, cut over from JSM.
@@ -144,14 +145,12 @@ invited)`. Mandatory MFA is recommended for the customer pool.
 
 - ~~**Documents:** where do the monthly AMS reports come from today?
   Format? Email notification on publish?~~ Answered 2026-11-16 — see §11.
-- **JSM scope:** which features are actually used — create/comment/
-  attach/status only, or also SLAs, approvals, email-to-ticket, canned
-  responses, reporting? Migrate historical tickets or start clean?
-- **"Alert" meaning:** customer-raised urgent issues, dashboard-pushed
-  notices to customers, or both?
-- **Roles within a customer** (customer admin vs. viewer)? Any customer
-  needing SSO federation to their own IdP, or is email+password+MFA
-  enough for v1?
+- ~~**JSM scope**, **"Alert" meaning**, **Roles within a customer**.~~
+  Settled for the first version on 2026-12-15 (Tony accepted the
+  recommended scope): create / comment / attach / status only; start
+  clean; alerts are staff-posted notices; one role per customer user; no
+  SSO. See §12. SLAs, approvals, email-to-ticket and history import stay
+  open for a later version.
 - **Personal account practicals:** region; a **domain you own** for the
   dev portal (HTTPS + SES/Cognito email need it — `imt.ca` cannot be
   used in a personal account); monthly budget (the current stack shape
@@ -390,7 +389,7 @@ dashboard ┘                                                  │
 | Email | `api/reports/notifications.py` | Link to the portal only — never the report. `PORTAL_EMAIL_MODE=log` (default) records recipients and sends nothing; `ses` sends from `PORTAL_EMAIL_FROM` |
 | Staff API | `api/reports/views.py` | `/api/reports/`, `/api/report-templates/`, `/api/report-metrics/`. Viewers read and preview; admins generate, edit, approve, delete |
 | Unattended delivery | `api/reports/ingest.py` | `POST /api/report-metrics/ingest` with a delivery key. See "Unattended metrics delivery" below |
-| Customer API | `api/portal/documents.py` | `/api/portal/documents` and `…/<id>/download`. Own organization, APPROVED only |
+| Customer API | `api/portal/documents.py` | `/api/portal/documents` and `…/<id>/download`. Own organization, APPROVED only. Each download is recorded for staff |
 | Staff screens | `web/src/pages/Report*.tsx`, `MetricsDeliveryPage.tsx` | **Reports** (month overview, upload metrics, generate drafts), report review (edit, preview, approve), **Report Templates** (editor with tag reference and live preview), **Metrics Delivery** (delivery keys, what to send, customer ids) |
 | Customer screen | `portal/src/pages/DocumentsPage.tsx` | List, view, download |
 | Infra | `infra/infra/infra_stack.py` | `ReportsBucket`; API role may put and get objects there, nothing else; optional `portal_email_from` adds `ses:SendEmail` limited to that sender; optional `reports_schedule_day` adds the monthly draft task |
@@ -422,7 +421,7 @@ them and is the best worked example.
 
 ### Tests
 
-`cd api && .venv/bin/pytest` — 205 tests. The 95 in `reports/tests.py`
+`cd api && .venv/bin/pytest` — 210 tests. The 100 in `reports/tests.py`
 start with isolation: a customer sees only their own approved reports
 (by list and by guessed id), report content holds only that customer's
 data, and only that customer's flagged users are notified. Four guards
@@ -547,6 +546,20 @@ tickets themselves.
 - The written summary paragraph is drafted by AI where that is switched
   on (next section) and written by staff where it is not.
 
+### Download trail and PDF tables (2026-11-24)
+
+- **Who opened a report.** Every successful portal download writes a
+  `ReportDownload` row (report, portal account, email, time). Staff see
+  it on the report page under **Opened in the portal** (one line per
+  customer user: how often, first and last time) and as "opened by N" /
+  "not opened" on the Reports screen. Listing documents, a staff
+  preview, and a refused or failed download record nothing. Customers
+  never see the trail. The email is stored as text as well, so the trail
+  survives a removed portal account. No IP addresses are kept.
+- **PDF tables** now size columns by measuring the text (bold headings
+  included), so a word is never broken across lines when the page allows
+  it. Before, "Environment" could wrap to "Environme / nt".
+
 ### AI-drafted ticket summary (2026-11-24)
 
 Decision (Tony, 2026-11-24): use the **Anthropic API**. `api/reports/ai.py`
@@ -616,6 +629,10 @@ The AI summary followed too: migration `reports.0006` applied, the
 `set-anthropic-key.sh --clear` exercised, live smoke 68/68 (three new
 checks, none of which calls the AI).
 
+The download trail and the PDF table fix went out the same day:
+migration `reports.0007` applied, live smoke 70/70 (two new checks: a
+real customer download shows up for staff, a refused one does not).
+
 ### Looking at the staff screens locally
 
 No Cognito needed — SQLite, synthetic data, authentication bypassed:
@@ -649,8 +666,8 @@ such bypass, on purpose.
   verified addresses).
 - ~~Monthly schedule for `generate_reports`.~~ Built 2026-11-24
   (`REPORTS_SCHEDULE_DAY`, above).
-- **Withdrawing an approved report** other than by deleting it; a
-  download audit trail; per-customer template choice.
+- **Withdrawing an approved report** other than by deleting it;
+  per-customer template choice. (The download trail is built, above.)
 - The non-prod bucket is removed with the stack but must be emptied first.
 
 ### Deploy gotcha (2026-11-16)
@@ -663,3 +680,125 @@ container raised `ModuleNotFoundError`. The Dockerfile now runs
 URL conf — a missing dependency fails the build in a minute instead of
 the rollout. To diagnose a rollback like this:
 `aws logs tail /ams-dashboard-personal-dev/api --since 1h --filter-pattern Traceback`.
+
+## 12. Phase 3 — Tickets and notices (2026-12-15)
+
+Scope agreed for the first version: customers **create** a ticket,
+**comment**, **attach files** and see its **status**; staff work a
+**queue** in the dashboard; **notices** are messages staff post to one
+customer's portal. No SLAs, approvals or email-to-ticket. Start clean,
+with no import from JIRA Service Management. One role per customer user:
+everyone at a customer sees that customer's tickets. No SSO.
+
+Deployed to `personal-dev` and verified live 2026-12-15: migration
+`support.0001` applied, live smoke 85/85. The thirteen new checks open a
+ticket as a real signed-in customer, reply and leave an internal note as
+staff, send a file through S3 and read the same bytes back, and confirm
+that another customer's ticket, an internal note and an internal file
+are all out of reach.
+
+### What exists
+
+| Piece | Where | Notes |
+|---|---|---|
+| Models | `api/support/models.py` | `Ticket` (readable number `SUP-1001…` from `TicketCounter`), `TicketComment` (public message, **internal note**, or status event), `TicketAttachment`, `Notice` |
+| Rules | `api/support/services.py` | Every rule about who may do what, and what it does to status and the unread flags. Views are thin |
+| Customer API | `api/portal/tickets.py` | `/api/portal/tickets` (list, open, read), `…/<id>/comments`, `…/<id>/resolve`, `…/<id>/attachments[/<file id>]`, `/api/portal/notices` |
+| Staff API | `api/support/views.py` | `/api/support-tickets/` (queue with filters, open on a customer's behalf, edit, reply, note, files, `summary/`), `/api/notices/` |
+| Staff screens | `web/src/pages/TicketsPage.tsx`, `TicketDetailPage.tsx`, `NoticesPage.tsx` | Under **Operations**: Tickets, Notices |
+| Customer screens | `portal/src/pages/TicketsPage.tsx`, `TicketPage.tsx`, `components/Shell.tsx` | Tickets in the top navigation; notices as a banner above every page; a tickets card on Home |
+| Files | `api/reports/storage.py` | Same private bucket as report PDFs, under `tickets/<org>/<ticket>/<file id>.<ext>` |
+
+### Status
+
+```
+open      Waiting for support    new tickets; any customer reply or upload
+pending   Waiting for customer   staff choose it when they need an answer
+resolved  Resolved               staff or the customer ("This is fixed"); a customer reply reopens it
+closed    Closed                 final for the customer: no replies or files; staff can reopen
+```
+
+Customers read these as "With AMS Support", "Waiting for your reply",
+"Resolved" and "Closed". Each side has an unread flag: the queue shows a
+dot when a customer has done something staff have not opened, and the
+portal shows "New reply" when staff have. A read-only staff viewer
+opening a ticket does not clear the flag.
+
+### Isolation and safety (tested first)
+
+- **Tenants.** `PortalScopedMixin` narrows every query to the caller's
+  organization, so another customer's ticket is a 404 by list, by id, and
+  through every nested route. A file id is only honoured under the
+  ticket it belongs to.
+- **Filing.** A new ticket is filed under `request.user.organization`.
+  An `organization`, author, status or assignee sent by the client is
+  ignored.
+- **Internal notes** and files attached to them are filtered out of
+  every customer response, and an internal file is a 404 for the
+  customer even on their own ticket. An internal note changes nothing a
+  customer can observe (no unread flag, no status, no activity time).
+- **Staff identity.** Customers see "AMS Support", never a staff name,
+  email address or the assignee.
+- **Files.** 10 MB each, 30 per ticket, a fixed list of extensions
+  (PDF, images, text and log files, CSV/JSON/XML, Office documents,
+  ZIP). The content type comes from the extension, never from the
+  client. Downloads are always sent as attachments with `nosniff`, so a
+  file cannot run in the portal's origin. The storage path is built only
+  from ids the server generated.
+- **Roles.** Customer tokens are refused by the staff API; staff viewers
+  can read the queue but not change it; a metrics delivery key opens
+  none of it. Each API exists only on its own hostname.
+- Eleven of these guards were mutation-checked: removing any one fails a
+  test.
+
+### Decisions taken
+
+- **Only dashboard admins work tickets.** That is the dashboard's
+  existing rule (viewers read, admins write). If support agents should
+  not be full admins, a separate "support" group is the place to add it.
+- **Staff can open a ticket on a customer's behalf**, and it shows in
+  the portal as opened by AMS Support.
+- **Notices are per customer.** There is no "all customers" broadcast
+  yet. They show from their publish time until they expire or are
+  removed.
+- **No email in this version.** Nothing is sent when a ticket is opened
+  or answered; people see changes when they open the portal or the
+  queue. Email is `log` mode everywhere anyway (§11).
+- **Deleting a ticket hides it** (soft delete) from the queue and the
+  portal. Its files stay in the bucket: the API has no delete rights
+  there by design.
+
+### Tests
+
+`cd api && .venv/bin/pytest` — 257 tests, 41 of them in
+`support/tests.py`. The existing route walkers in `portal/tests.py`
+automatically cover the new endpoints (every staff path refuses a
+customer token; every portal path uses portal authentication).
+
+The screens were checked signed in, on a local copy that runs the real
+authentication code against throwaway test keys (kept outside the repo).
+That was also the first time the portal's Documents page was seen
+rendered while signed in.
+
+### Notes from the first live run
+
+- The monthly schedule fired on its own on 2026-12-02 and created six
+  November drafts. JIRA sync is off in `personal-dev`, so those drafts
+  had no ticket activity until `seed_synthetic_reports` was run again on
+  2026-12-15; regenerate a draft to pick it up.
+- The smoke check for synthetic tickets used to look only at last month
+  and failed once the month rolled over. It now looks back four months.
+
+### Open / not built yet
+
+- **Email** on ticket updates, and a way for staff to be told about new
+  tickets without watching the queue.
+- **JIRA mirror**, SLAs and response-time targets, approvals,
+  email-to-ticket, canned responses, reporting, importing history.
+- **A support role** below dashboard admin.
+- Notices to all customers at once; read receipts for notices.
+- Showing a customer's tickets on their Customer Detail page.
+- Tickets do not yet feed the monthly report's Support Tickets section.
+  That section still reads JIRA (or the synthetic seed). When the portal
+  replaces JSM, `reports/tickets.py` should read these tables instead.
+

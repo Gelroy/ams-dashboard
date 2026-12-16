@@ -116,18 +116,33 @@ function tryRefresh(): Promise<string | null> {
   return refreshing
 }
 
-function authedFetch(path: string, token: string | null, accept: string): Promise<Response> {
+/** What a write sends: JSON, or a form when a file is being uploaded. */
+type Send = { method: 'POST'; json?: unknown; form?: FormData }
+
+function authedFetch(
+  path: string,
+  token: string | null,
+  accept: string,
+  send?: Send,
+): Promise<Response> {
   return fetch(`${API}${path}`, {
-    headers: { Accept: accept, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    method: send?.method ?? 'GET',
+    headers: {
+      Accept: accept,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      // A form sets its own multipart Content-Type.
+      ...(send && !send.form ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: send ? (send.form ?? JSON.stringify(send.json ?? {})) : undefined,
   })
 }
 
-/** GET with the bearer token, one silent refresh, then back to sign-in. */
-async function authed(path: string, accept: string): Promise<Response> {
-  let r = await authedFetch(path, getToken(), accept)
+/** A call with the bearer token, one silent refresh, then back to sign-in. */
+async function authed(path: string, accept: string, send?: Send): Promise<Response> {
+  let r = await authedFetch(path, getToken(), accept, send)
   if (r.status === 401) {
     const fresh = await tryRefresh()
-    if (fresh) r = await authedFetch(path, fresh, accept)
+    if (fresh) r = await authedFetch(path, fresh, accept, send)
     if (r.status === 401) {
       clearTokens()
       window.location.replace('/login')
@@ -186,6 +201,111 @@ export async function getDocumentPdf(id: string): Promise<Blob> {
       r.status === 404
         ? 'This document is no longer available.'
         : 'The document could not be opened. Please try again.',
+    )
+  }
+  return r.blob()
+}
+
+// ── Tickets and notices ──────────────────────────────────────────────
+
+export type TicketStatus = 'open' | 'pending' | 'resolved' | 'closed'
+export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent'
+
+export interface TicketFile {
+  id: string
+  comment: string | null
+  filename: string
+  size: number
+  uploaded_by: string
+  created_at: string
+}
+
+export interface TicketMessage {
+  id: string
+  kind: 'comment' | 'event'
+  from_support: boolean
+  author: string
+  is_me: boolean
+  body: string
+  created_at: string
+}
+
+export interface PortalTicket {
+  id: string
+  /** "SUP-1001" */
+  key: string
+  subject: string
+  priority: TicketPriority
+  status: TicketStatus
+  /** Worded for the customer, e.g. "Waiting for your reply". */
+  status_label: string
+  opened_by: string
+  opened_by_me: boolean
+  /** Support has replied or changed something since it was last opened. */
+  has_update: boolean
+  is_active: boolean
+  created_at: string
+  last_activity_at: string
+}
+
+export interface PortalTicketDetail extends PortalTicket {
+  description: string
+  can_reply: boolean
+  comments: TicketMessage[]
+  attachments: TicketFile[]
+}
+
+export interface PortalNotice {
+  id: string
+  title: string
+  body: string
+  severity: 'info' | 'warning' | 'critical'
+  published_at: string
+  expires_at: string | null
+}
+
+const send = async <T>(path: string, body: Send): Promise<T> =>
+  parse<T>(await authed(path, 'application/json', body))
+
+export const getNotices = () => get<PortalNotice[]>('/notices')
+export const getTickets = () => get<PortalTicket[]>('/tickets')
+export const getTicket = (id: string) =>
+  get<PortalTicketDetail>(`/tickets/${encodeURIComponent(id)}`)
+
+export const openTicket = (ticket: {
+  subject: string
+  description: string
+  priority: TicketPriority
+}) => send<PortalTicketDetail>('/tickets', { method: 'POST', json: ticket })
+
+export const replyToTicket = (id: string, body: string) =>
+  send<PortalTicketDetail>(`/tickets/${encodeURIComponent(id)}/comments`, {
+    method: 'POST',
+    json: { body },
+  })
+
+export const resolveTicket = (id: string) =>
+  send<PortalTicketDetail>(`/tickets/${encodeURIComponent(id)}/resolve`, { method: 'POST' })
+
+export function attachToTicket(id: string, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return send<TicketFile>(`/tickets/${encodeURIComponent(id)}/attachments`, {
+    method: 'POST',
+    form,
+  })
+}
+
+/** Fetch a ticket file with the session token; there is no bare link to it. */
+export async function getTicketFile(ticketId: string, fileId: string): Promise<Blob> {
+  const r = await authed(
+    `/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(fileId)}`,
+    '*/*',
+  )
+  if (!r.ok) {
+    throw new ApiError(
+      r.status,
+      r.status === 404 ? 'This file is no longer available.' : 'The file could not be downloaded.',
     )
   }
   return r.blob()

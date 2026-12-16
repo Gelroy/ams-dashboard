@@ -15,11 +15,14 @@ import { CustomersPage } from './pages/CustomersPage'
 import { LoginPage } from './pages/LoginPage'
 import { MetricsDeliveryPage } from './pages/MetricsDeliveryPage'
 import { NewPasswordPage } from './pages/NewPasswordPage'
+import { NoticesPage } from './pages/NoticesPage'
 import { PatchExecutionPage } from './pages/PatchExecutionPage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { ReportDetailPage } from './pages/ReportDetailPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { ReportTemplatesPage } from './pages/ReportTemplatesPage'
+import { TicketDetailPage } from './pages/TicketDetailPage'
+import { TicketsPage } from './pages/TicketsPage'
 import { StaffPage } from './pages/StaffPage'
 import { VersionsPage } from './pages/VersionsPage'
 import './App.css'
@@ -100,6 +103,9 @@ function App() {
         <Route path="/versions" element={<VersionsPage />} />
         <Route path="/baskets" element={<BasketsPage />} />
         <Route path="/patch-execution" element={<PatchExecutionPage />} />
+        <Route path="/tickets" element={<TicketsPage />} />
+        <Route path="/tickets/:id" element={<TicketDetailPage />} />
+        <Route path="/notices" element={<NoticesPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/reports/:id" element={<ReportDetailPage />} />
         <Route path="/report-templates" element={<ReportTemplatesPage />} />

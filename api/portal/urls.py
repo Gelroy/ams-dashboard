@@ -3,9 +3,12 @@ from rest_framework.routers import SimpleRouter
 
 from . import views
 from .documents import DocumentViewSet
+from .tickets import PortalNoticeViewSet, PortalTicketViewSet
 
 router = SimpleRouter(trailing_slash=False)
 router.register(r"documents", DocumentViewSet, basename="portal-documents")
+router.register(r"tickets", PortalTicketViewSet, basename="portal-tickets")
+router.register(r"notices", PortalNoticeViewSet, basename="portal-notices")
 
 urlpatterns = [
     path("auth/login", views.login, name="portal-login"),

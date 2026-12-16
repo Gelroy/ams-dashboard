@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     "activities",
     "portal",
     "reports",
+    "support",
 ]
 
 MIDDLEWARE = [

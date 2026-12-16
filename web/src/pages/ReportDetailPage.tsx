@@ -332,6 +332,34 @@ export function ReportDetailPage() {
               </tbody>
             </table>
           )}
+
+          <h3 className="section-title" style={{ marginTop: '1.5rem' }}>
+            Opened in the portal
+          </h3>
+          {report.downloads.length === 0 ? (
+            <p className="meta">Nobody at the customer has opened this report yet.</p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Customer user</th>
+                  <th style={{ width: 120 }}>Times</th>
+                  <th style={{ width: 180 }}>First opened</th>
+                  <th style={{ width: 180 }}>Last opened</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.downloads.map((d) => (
+                  <tr key={d.email}>
+                    <td>{d.email}</td>
+                    <td>{d.count}</td>
+                    <td>{when(d.first_at)}</td>
+                    <td>{when(d.last_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       )}
     </div>

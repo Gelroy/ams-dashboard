@@ -5,6 +5,9 @@ Isolation comes from two filters that every request passes through:
 PortalScopedMixin restricts rows to ``request.user.organization``, and the
 base queryset only ever contains APPROVED reports — a draft cannot be
 listed or downloaded by guessing its id.
+
+Each successful download is recorded (reports.ReportDownload) so staff can
+see whether a customer has opened their report.
 """
 
 from django.http import HttpResponse
@@ -13,7 +16,7 @@ from rest_framework.decorators import action
 
 from reports import services
 from reports.context import period_label
-from reports.models import Report, ReportStatus
+from reports.models import Report, ReportDownload, ReportStatus
 
 from .scoping import PortalScopedMixin
 
@@ -48,7 +51,13 @@ class DocumentViewSet(PortalScopedMixin, viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=["get"])
     def download(self, request, pk=None):
         report = self.get_object()
-        response = HttpResponse(services.pdf_bytes(report), content_type="application/pdf")
+        data = services.pdf_bytes(report)
+        # Recorded only once the customer's own report is actually in hand:
+        # a refused or failed request leaves no trace on anyone's report.
+        ReportDownload.objects.create(
+            report=report, portal_account=request.user.account, email=request.user.email
+        )
+        response = HttpResponse(data, content_type="application/pdf")
         response["Content-Disposition"] = f'inline; filename="{services.pdf_filename(report)}"'
         response["Cache-Control"] = "no-store"
         response["X-Content-Type-Options"] = "nosniff"

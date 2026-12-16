@@ -59,6 +59,7 @@ from reports.models import (
     MetricsKey,
     NotificationStatus,
     Report,
+    ReportDownload,
     ReportNotification,
     ReportStatus,
     ReportTemplate,
@@ -66,7 +67,7 @@ from reports.models import (
     TicketRecord,
     TicketSync,
 )
-from reports.pdf import render_pdf
+from reports.pdf import STYLES, _column_widths, render_pdf
 from software.models import Software, SoftwareRelease
 
 pytestmark = pytest.mark.django_db
@@ -1025,6 +1026,29 @@ def test_smoke_prune_removes_only_revoked_smoke_keys(world, capsys):
     assert "1 revoked smoke key" in capsys.readouterr().out
 
 
+def test_smoke_prune_removes_only_deleted_smoke_tickets_and_notices(world):
+    from support import services as support
+    from support.models import Notice, Ticket
+
+    staff_actor = support.Actor("staff", "Tess", "tech@imt.ca")
+    kept = [
+        support.open_ticket(world["org_a"], staff_actor, subject=subject, description="d")
+        for subject in ("smoke-ticket-live", "A real ticket", "smoke-ticket-gone", "Real, deleted")
+    ]
+    for t in kept[2:]:
+        t.deleted_at = timezone.now()
+        t.save(update_fields=["deleted_at"])
+    Notice.objects.create(organization=world["org_a"], title="smoke-notice-live")
+    Notice.objects.create(
+        organization=world["org_a"], title="smoke-notice-gone", deleted_at=timezone.now()
+    )
+    call_command("portal_prune_smoke")
+    assert sorted(Ticket.all_objects.values_list("subject", flat=True)) == [
+        "A real ticket", "Real, deleted", "smoke-ticket-live",
+    ]
+    assert list(Notice.all_objects.values_list("title", flat=True)) == ["smoke-notice-live"]
+
+
 # ── 12. Ticket activity ────────────────────────────────────────────────
 
 
@@ -1624,3 +1648,103 @@ def test_placeholder_key_from_a_new_secret_means_off(monkeypatch):
     finally:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "")
         importlib.reload(real)
+
+
+# ── 14. Download trail ─────────────────────────────────────────────────
+
+
+def test_customer_downloads_are_recorded_for_staff(world):
+    report = approved(world["org_a"])
+    theirs = approved(world["org_b"])
+    c = customer(world["acct_a"])
+    assert c.get(f"/api/portal/documents/{report.id}/download").status_code == 200
+    assert c.get(f"/api/portal/documents/{report.id}/download").status_code == 200
+    # A second user of the same customer.
+    colleague = make_account(make_user(world["org_a"], 2, "carl@alpha.example.com"))
+    assert (
+        customer(colleague).get(f"/api/portal/documents/{report.id}/download").status_code == 200
+    )
+
+    detail = staff(admin=False).get(f"/api/reports/{report.id}/").json()
+    by_email = {d["email"]: d for d in detail["downloads"]}
+    assert set(by_email) == {"ann@alpha.example.com", "carl@alpha.example.com"}
+    assert by_email["ann@alpha.example.com"]["count"] == 2
+    assert by_email["ann@alpha.example.com"]["first_at"] <= by_email["ann@alpha.example.com"][
+        "last_at"
+    ]
+    # The other customer's report shows nothing: trails never mix.
+    assert staff().get(f"/api/reports/{theirs.id}/").json()["downloads"] == []
+
+    for org in (world["org_a"], world["org_b"]):
+        org.ams_level = "Essential"
+        org.save(update_fields=["ams_level"])
+    rows = staff().get("/api/reports/overview/?period=2026-10").json()["rows"]
+    opened = {r["organization_name"]: r["report"]["opened_by"] for r in rows}
+    assert opened == {"Alpha Health": 2, "Bravo Clinics": 0}
+
+
+def test_refused_or_failed_downloads_leave_no_trail(world, monkeypatch):
+    theirs = approved(world["org_b"])
+    draft = services.generate(world["org_a"], OCT)
+    c = customer(world["acct_a"])
+    assert c.get(f"/api/portal/documents/{theirs.id}/download").status_code == 404
+    assert c.get(f"/api/portal/documents/{draft.id}/download").status_code == 404
+    assert client().get(f"/api/portal/documents/{theirs.id}/download").status_code == 401
+    # Listing is not opening; nor is a staff preview.
+    assert customer(world["acct_b"]).get("/api/portal/documents").status_code == 200
+    assert staff().get(f"/api/reports/{theirs.id}/pdf/").status_code == 200
+    assert not ReportDownload.objects.exists()
+
+    # Storage failing means the customer got nothing, so nothing is recorded.
+    def broken(key):
+        raise RuntimeError("storage is down")
+
+    monkeypatch.setattr(storage, "get", broken)
+    with pytest.raises(RuntimeError):
+        customer(world["acct_b"]).get(f"/api/portal/documents/{theirs.id}/download")
+    assert not ReportDownload.objects.exists()
+
+
+def test_customers_cannot_see_the_download_trail(world):
+    report = approved(world["org_a"])
+    c = customer(world["acct_a"])
+    c.get(f"/api/portal/documents/{report.id}/download")
+    listed = c.get("/api/portal/documents").json()
+    assert "downloads" not in str(listed) and "opened_by" not in str(listed)
+    assert c.get(f"/api/reports/{report.id}/").status_code == 401
+
+
+def test_the_trail_outlives_a_removed_portal_account(world):
+    report = approved(world["org_a"])
+    customer(world["acct_a"]).get(f"/api/portal/documents/{report.id}/download")
+    world["acct_a"].delete()
+    (row,) = staff().get(f"/api/reports/{report.id}/").json()["downloads"]
+    assert row["email"] == "ann@alpha.example.com" and row["count"] == 1
+
+
+# ── 15. PDF table layout ───────────────────────────────────────────────
+
+
+def test_table_columns_never_break_a_word_when_the_page_allows():
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    rows = [
+        ["Environment", "Server", "Software", "Installed release", "Latest release", "Status"],
+        ["PROD", "northwind-prod-01", "Relay Integration Engine v2.4", "2.4.7", "2.4.7",
+         "Patch available"],
+        ["DEV", "northwind-dev-01", "Harbor App Server v9.5", "9.5.0.16", "9.5.0.16", "Up to date"],
+    ]
+    width = 468.0
+    widths = _column_widths(rows, 6, width)
+    assert abs(sum(widths) - width) < 0.01
+    for c in range(6):
+        for i, row in enumerate(rows):
+            font = STYLES["cell_head" if i == 0 else "cell"]
+            for word in row[c].split():
+                needed = stringWidth(word, font.fontName, font.fontSize) + 10
+                assert widths[c] >= needed - 0.01, (row[c], word)
+
+    # A short table simply fills the width; an impossible one still adds up.
+    assert abs(sum(_column_widths([["A", "B"], ["1", "2"]], 2, width)) - width) < 0.01
+    crowded = [[f"Averyveryverylongheading{n}" for n in range(12)]]
+    assert abs(sum(_column_widths(crowded, 12, width)) - width) < 0.01

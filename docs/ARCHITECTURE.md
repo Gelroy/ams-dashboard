@@ -291,7 +291,8 @@ api/
 ├── staff/                            # Internal team + SME assignments
 ├── activities/                       # Calendar + critical events aggregation
 ├── portal/                           # Customer portal: accounts, sign-in relay, customer-scoped API
-└── reports/                          # Monthly reports: templates, metrics, draft → approved, PDF
+├── reports/                          # Monthly reports: templates, metrics, draft → approved, PDF
+└── support/                          # Support tickets, internal notes, attachments, customer notices
 ```
 
 ### 4.2 Configuration (`api/ams_dashboard/settings.py`)

@@ -7,6 +7,7 @@
   TicketSync       which months of tickets have been fetched per customer
   Report           a customer's report for a month: DRAFT → APPROVED
   ReportNotification  who was told about an approved report
+  ReportDownload   which customer user opened an approved report, and when
 
 Only APPROVED reports are ever visible to customers (portal/documents.py).
 """
@@ -248,3 +249,23 @@ class ReportNotification(models.Model):
     class Meta:
         db_table = "report_notifications"
         ordering = ["created_at"]
+
+
+class ReportDownload(models.Model):
+    """A customer opened or downloaded an approved report in the portal.
+    Staff previews are not recorded — this is the customer-side trail."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name="downloads")
+    portal_account = models.ForeignKey(
+        "portal.PortalAccount", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    #: Kept as text too, so the trail still reads after an account is removed.
+    email = models.TextField()
+    downloaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "report_downloads"
+        ordering = ["-downloaded_at"]
+        indexes = [models.Index(fields=["report", "downloaded_at"])]
+

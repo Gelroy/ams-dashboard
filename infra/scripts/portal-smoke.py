@@ -127,6 +127,37 @@ class Http:
             return e.code, e.headers.get("Content-Type", ""), e.read()
 
 
+    def upload(self, path: str, *, token: str, filename: str, data: bytes, fields=None):
+        """POST one file as multipart/form-data; returns (status, parsed JSON)."""
+        boundary = "smoke" + secrets.token_hex(12)
+        parts = []
+        for name, value in (fields or {}).items():
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
+                f"{value}\r\n".encode()
+            )
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+            + data
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode())
+        req = urllib.request.Request(self.base + path, method="POST", data=b"".join(parts))
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("Accept", "application/json")
+        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+        try:
+            with urllib.request.urlopen(req, timeout=60, context=TLS) as r:
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                return e.code, json.loads(raw)
+            except ValueError:
+                return e.code, None
+
+
 class Smoke:
     def __init__(self):
         self.failures = 0
@@ -179,6 +210,8 @@ def main() -> int:
     report_ids: list[str] = []
     metrics_key_id = None
     metrics_delivery_ids: list[str] = []
+    ticket_ids: list[str] = []
+    notice_ids: list[str] = []
 
     try:
         print(f"→ environment {args.env}: {dash.base} / {portal.base}")
@@ -369,12 +402,20 @@ def main() -> int:
         s.check("customer downloads their PDF",
                 st == 200 and "pdf" in ctype and pdf.startswith(b"%PDF")
                 and len(pdf) == done["pdf_size"], f"{st} {ctype} {len(pdf)}")
+        st, seen = dash.call("GET", f"/api/reports/{mine['id']}/", token=staff_token)
+        s.check("staff see that the customer opened the report",
+                st == 200 and [d["email"] for d in seen["downloads"]] == [customer_email]
+                and seen["downloads"][0]["count"] == 1, f"{st} {seen.get('downloads')}")
         if theirs:
             s.check("other customer's PDF is not downloadable by id",
                     portal.raw(f"/api/portal/documents/{theirs['id']}/download",
                                token=cust_token)[0] == 404)
         s.check("customer token refused by the staff report API",
                 dash.raw(f"/api/reports/{mine['id']}/pdf/", token=cust_token)[0] == 401)
+        if theirs:
+            st, other = dash.call("GET", f"/api/reports/{theirs['id']}/", token=staff_token)
+            s.check("a refused download leaves no trail on the other customer's report",
+                    st == 200 and other["downloads"] == [], f"{st}")
         s.check("documents need a token",
                 portal.raw(f"/api/portal/documents/{mine['id']}/download")[0] == 401)
         st, _ = dash.call("DELETE", f"/api/reports/{mine['id']}/", token=staff_token)
@@ -387,10 +428,17 @@ def main() -> int:
         print("Ticket activity")
         today = datetime.date.today()
         last_month = (today.replace(day=1) - datetime.timedelta(days=1)).strftime("%Y-%m")
-        st, overview = dash.call("GET", f"/api/reports/overview/?period={last_month}",
-                                 token=staff_token)
-        synced = [r for r in (overview or {}).get("rows", []) if r.get("tickets_synced")]
-        s.check("last month's tickets are in for the synthetic customers",
+        # The synthetic tickets cover the months before the seed last ran,
+        # which is not always last month: look back a few.
+        synced, month = [], today.replace(day=1)
+        for _ in range(4):
+            month = (month - datetime.timedelta(days=1)).replace(day=1)
+            st, overview = dash.call(
+                "GET", f"/api/reports/overview/?period={month:%Y-%m}", token=staff_token)
+            synced = [r for r in (overview or {}).get("rows", []) if r.get("tickets_synced")]
+            if st != 200 or len(synced) >= 2:
+                break
+        s.check("a recent month's tickets are in for the synthetic customers",
                 st == 200 and len(synced) >= 2, f"{st} {len(synced)} synced")
         st, ref = dash.call("GET", "/api/report-templates/tags/", token=staff_token)
         s.check("ticket tags are in the template reference",
@@ -412,6 +460,93 @@ def main() -> int:
                 dash.raw(f"/api/reports/{theirs['id']}/ai-summary/", token=cust_token)[0] == 401)
         s.check("a customer token cannot read the ticket overview",
                 dash.raw(f"/api/reports/overview/?period={last_month}", token=cust_token)[0] == 401)
+
+        # ── tickets and notices ───────────────────────────────────────
+        # A customer raises a ticket, staff answer, a file makes a real S3
+        # round trip, and none of it is reachable from another customer.
+        # Everything created is named smoke-… and removed in Cleanup.
+        print("Tickets and notices")
+        T, ST = "/api/portal/tickets", "/api/support-tickets/"
+        st, mine_t = portal.call("POST", T, token=cust_token, body={
+            "subject": f"smoke-ticket-{tag}", "description": "Smoke test ticket.",
+            "priority": "high", "organization": other_org["id"]})
+        if not s.check("customer opens a ticket", st == 201 and mine_t["key"].startswith("SUP-"),
+                       f"{st} {mine_t}"):
+            return 1
+        ticket_ids.append(mine_t["id"])
+        st, queue = dash.call("GET", ST + f"?q=smoke-ticket-{tag}", token=staff_token)
+        row = (queue or {}).get("results", [{}])[0] if st == 200 else {}
+        s.check("it is filed under the customer's own organization and lands in the queue",
+                row.get("organization") == org["id"] and row.get("unread") is True, f"{st} {row}")
+        surl = f"{ST}{mine_t['id']}/"
+        st, _ = dash.call("POST", surl + "comments/", token=staff_token,
+                          body={"body": "smoke public reply", "status": "pending"})
+        st2, _ = dash.call("POST", surl + "comments/", token=staff_token,
+                           body={"body": "smoke INTERNAL note", "internal": True})
+        s.check("staff reply and leave an internal note", st == 201 and st2 == 201, f"{st} {st2}")
+        st, seen_t = portal.call("GET", f"{T}/{mine_t['id']}", token=cust_token)
+        text = json.dumps(seen_t)
+        s.check("customer sees the reply, from AMS Support, and the new status",
+                st == 200 and "smoke public reply" in text and "AMS Support" in text
+                and seen_t["status_label"] == "Waiting for your reply", f"{st}")
+        s.check("customer never sees the internal note or a staff address",
+                "INTERNAL" not in text and "is_internal" not in text and staff_email not in text)
+
+        payload = b"%PDF-1.4 smoke attachment " + tag.encode()
+        st, up = portal.upload(f"{T}/{mine_t['id']}/attachments", token=cust_token,
+                               filename="smoke.pdf", data=payload)
+        s.check("customer attaches a file", st == 201 and up["filename"] == "smoke.pdf",
+                f"{st} {up}")
+        if st == 201:
+            st, ctype, got = dash.raw(f"{surl}attachments/{up['id']}/", token=staff_token)
+            s.check("staff download the same bytes back from storage",
+                    st == 200 and got == payload and "pdf" in ctype, f"{st} {ctype} {len(got)}")
+        st, hidden = dash.upload(surl + "attachments/", token=staff_token, filename="internal.txt",
+                                 data=b"staff only", fields={"internal": "true"})
+        s.check("an internal file is not downloadable by the customer",
+                st == 201 and portal.raw(f"{T}/{mine_t['id']}/attachments/{hidden['id']}",
+                                         token=cust_token)[0] == 404, f"{st}")
+        st, bad = portal.upload(f"{T}/{mine_t['id']}/attachments", token=cust_token,
+                                filename="page.html", data=b"<script>alert(1)</script>")
+        s.check("a web page is refused as an attachment", st == 400, f"{st} {bad}")
+
+        st, theirs_t = dash.call("POST", ST, token=staff_token, body={
+            "organization": other_org["id"], "subject": f"smoke-ticket-other-{tag}",
+            "description": "Belongs to another customer."})
+        if st == 201:
+            ticket_ids.append(theirs_t["id"])
+        s.check("another customer's ticket cannot be read or replied to",
+                st == 201
+                and portal.call("GET", f"{T}/{theirs_t['id']}", token=cust_token)[0] == 404
+                and portal.call("POST", f"{T}/{theirs_t['id']}/comments", token=cust_token,
+                                body={"body": "x"})[0] == 404, f"{st}")
+        st, listed = portal.call("GET", T, token=cust_token)
+        s.check("the customer's list holds only their own ticket",
+                st == 200 and mine_t["id"] in [t["id"] for t in listed]
+                and (theirs_t or {}).get("id") not in [t["id"] for t in listed], f"{st}")
+        s.check("the staff queue refuses a customer token",
+                dash.call("GET", ST, token=cust_token)[0] == 401
+                and dash.call("GET", surl, token=cust_token)[0] == 401)
+        s.check("each ticket API exists only on its own hostname",
+                dash.call("GET", T, token=cust_token)[0] == 404
+                and portal.call("GET", ST, token=staff_token)[0] == 404)
+        st, done_t = portal.call("POST", f"{T}/{mine_t['id']}/resolve", token=cust_token)
+        s.check("customer marks the ticket as fixed",
+                st == 200 and done_t["status"] == "resolved", f"{st}")
+
+        made_notices = []
+        for target, label in ((org, "mine"), (other_org, "other")):
+            st, n = dash.call("POST", "/api/notices/", token=staff_token, body={
+                "organization": target["id"], "title": f"smoke-notice-{label}-{tag}",
+                "severity": "warning"})
+            if st == 201:
+                notice_ids.append(n["id"])
+                made_notices.append(n["title"])
+        st, notices = portal.call("GET", "/api/portal/notices", token=cust_token)
+        titles = [n["title"] for n in notices or []]
+        s.check("customer sees a notice posted to them and not another customer's",
+                st == 200 and len(made_notices) == 2 and f"smoke-notice-mine-{tag}" in titles
+                and f"smoke-notice-other-{tag}" not in titles, f"{st} {titles}")
 
         # ── unattended metrics delivery ───────────────────────────────
         # A machine key may deliver metrics and do nothing else. Uses a
@@ -508,6 +643,14 @@ def main() -> int:
                         dash.call("DELETE", f"/api/reports/{report_id}/", token=body["id_token"])
                     if report_ids:
                         print(f"  ✓ deleted {len(report_ids)} throwaway report(s)")
+                    for ticket_id in ticket_ids:
+                        dash.call("DELETE", f"/api/support-tickets/{ticket_id}/",
+                                  token=body["id_token"])
+                    for notice_id in notice_ids:
+                        dash.call("DELETE", f"/api/notices/{notice_id}/", token=body["id_token"])
+                    if ticket_ids or notice_ids:
+                        print(f"  ✓ removed {len(ticket_ids)} throwaway ticket(s) and "
+                              f"{len(notice_ids)} notice(s)")
                     for delivery_id in metrics_delivery_ids:
                         dash.call("DELETE", f"/api/report-metrics/{delivery_id}/",
                                   token=body["id_token"])

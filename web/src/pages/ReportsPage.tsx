@@ -101,7 +101,7 @@ export function ReportsPage() {
               <th style={{ width: 150 }}>Monitoring data</th>
               <th style={{ width: 120 }}>Tickets</th>
               <th style={{ width: 150 }}>Email recipients</th>
-              <th style={{ width: 130 }}>Report</th>
+              <th style={{ width: 210 }}>Report</th>
               <th style={{ width: 150 }} />
             </tr>
           </thead>
@@ -224,9 +224,17 @@ function ReportRow({
       </td>
       <td>
         {row.report ? (
-          <span className={`badge badge-report-${row.report.status}`}>
-            {row.report.status === 'approved' ? 'Approved' : 'Draft'}
-          </span>
+          <>
+            <span className={`badge badge-report-${row.report.status}`}>
+              {row.report.status === 'approved' ? 'Approved' : 'Draft'}
+            </span>
+            {row.report.status === 'approved' && (
+              <span className="meta" title="Customer users who have opened it in the portal">
+                {' '}
+                · {row.report.opened_by > 0 ? `opened by ${row.report.opened_by}` : 'not opened'}
+              </span>
+            )}
+          </>
         ) : (
           <span className="meta">Not started</span>
         )}

@@ -59,6 +59,8 @@ export interface Report {
   recipients: string[]
   notifications: ReportNotification[]
   ai_summary: { model: string; generated_at: string; requested_by: string } | null
+  /** Customer users who opened the report in the portal, newest first. */
+  downloads: { email: string; count: number; first_at: string; last_at: string }[]
   can_write_ai_summary: boolean
   pdf_size: number | null
 }
@@ -77,6 +79,7 @@ export interface OverviewRow {
     status: ReportStatus
     generated_at: string
     approved_at: string | null
+    opened_by: number
   } | null
 }
 

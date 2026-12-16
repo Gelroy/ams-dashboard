@@ -1,23 +1,34 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { getDocuments, getHome, getMe, type Home, type Me, type PortalDocument } from '../api'
+import {
+  getDocuments,
+  getHome,
+  getMe,
+  getTickets,
+  type Home,
+  type Me,
+  type PortalDocument,
+  type PortalTicket,
+} from '../api'
 import { Shell } from '../components/Shell'
 
 export function HomePage() {
   const [me, setMe] = useState<Me | null>(null)
   const [home, setHome] = useState<Home | null>(null)
   const [documents, setDocuments] = useState<PortalDocument[]>([])
+  const [tickets, setTickets] = useState<PortalTicket[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([getMe(), getHome(), getDocuments()])
-      .then(([m, h, d]) => {
+    Promise.all([getMe(), getHome(), getDocuments(), getTickets()])
+      .then(([m, h, d, t]) => {
         if (cancelled) return
         setMe(m)
         setHome(h)
         setDocuments(d)
+        setTickets(t)
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the portal.')
@@ -29,6 +40,9 @@ export function HomePage() {
 
   const org = home?.organization
   const totalServers = home?.environments.reduce((n, e) => n + e.server_count, 0) ?? 0
+  const openTickets = tickets.filter((t) => t.is_active)
+  const waitingOnYou = openTickets.filter((t) => t.status === 'pending').length
+  const withNews = tickets.filter((t) => t.has_update).length
 
   return (
     <Shell email={me?.email ?? null}>
@@ -117,6 +131,27 @@ export function HomePage() {
                   <Link to="/documents">
                     {documents.length === 1 ? 'Open it in Documents' : `See all ${documents.length} reports`}
                   </Link>
+                </p>
+              )}
+            </section>
+
+            <section className="card latest">
+              <h2>Support tickets</h2>
+              {tickets.length === 0 ? (
+                <p className="muted">
+                  Need help from the AMS team? <Link to="/tickets">Open a ticket</Link>.
+                </p>
+              ) : (
+                <p>
+                  <strong>{openTickets.length}</strong> open
+                  {waitingOnYou > 0 && <> · {waitingOnYou} waiting for your reply</>}
+                  {withNews > 0 && (
+                    <>
+                      {' '}
+                      · <span className="pill pill-new">{withNews} with a new reply</span>
+                    </>
+                  )}
+                  . <Link to="/tickets">Go to tickets</Link>
                 </p>
               )}
             </section>
