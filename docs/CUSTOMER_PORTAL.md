@@ -770,7 +770,7 @@ opening a ticket does not clear the flag.
 
 ### Tests
 
-`cd api && .venv/bin/pytest` — 257 tests, 41 of them in
+`cd api && .venv/bin/pytest` — 262 tests, 41 of them in
 `support/tests.py`. The existing route walkers in `portal/tests.py`
 automatically cover the new endpoints (every staff path refuses a
 customer token; every portal path uses portal authentication).
@@ -797,8 +797,24 @@ rendered while signed in.
   email-to-ticket, canned responses, reporting, importing history.
 - **A support role** below dashboard admin.
 - Notices to all customers at once; read receipts for notices.
-- Showing a customer's tickets on their Customer Detail page.
-- Tickets do not yet feed the monthly report's Support Tickets section.
-  That section still reads JIRA (or the synthetic seed). When the portal
-  replaces JSM, `reports/tickets.py` should read these tables instead.
+
+### Follow-ups built the same day
+
+- **Portal tickets feed the monthly report.** `reports/tickets.py` now
+  reads a customer's portal tickets live alongside the JIRA / synthetic
+  records, so the Support Tickets section covers both during a cutover
+  and needs nothing else once the portal replaces JSM. A customer who
+  has ever raised a portal ticket always has ticket data for the report,
+  including a month with none. Statuses print in the customer's words.
+  Tickets staff opened for the customer are counted separately
+  (`tickets.month.openedBySupport`); migration `reports.0008` adds that
+  to the Support Tickets section of templates still exactly as shipped.
+  Where AI summaries are on, portal ticket subjects are part of what is
+  sent, exactly as JIRA titles are.
+- **A customer's tickets on their Customer Detail page**, open ones
+  first, with a link into the queue filtered to that customer.
+
+Both deployed 2026-12-15: migration `reports.0008` applied, live smoke
+still 85/85. Neither has a live check of its own; they are covered by
+five unit tests, three of whose guards were mutation-checked.
 

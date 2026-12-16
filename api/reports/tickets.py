@@ -1,5 +1,9 @@
 """Support-ticket activity for the Support Tickets section.
 
+Tickets come from two places and the report shows both together: records
+synced from JIRA (or the synthetic seed), kept in TicketRecord, and
+tickets raised in the customer portal (the support app), read live.
+
 Three layers:
 
   store      ``store_tickets`` upserts one customer's tickets for a month
@@ -21,18 +25,22 @@ Every query is filtered by the organization passed in.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Q
 
 from customers.models import Organization
+from support.models import CUSTOMER_STATUS, AuthorType, TicketPriority, TicketStatus
+from support.models import Ticket as PortalTicket
 
 from .models import TicketOrigin, TicketRecord, TicketSync
 
 #: Longest ticket lists a report will print; the counts always cover all.
 LIST_LIMIT = 40
-_PRIORITY_ORDER = ["highest", "critical", "high", "medium", "low", "lowest"]
+#: JIRA's priority names and the portal's, most urgent first.
+_PRIORITY_ORDER = ["highest", "critical", "urgent", "high", "medium", "normal", "low", "lowest"]
 
 
 def month_bounds(period: date) -> tuple[datetime, datetime]:
@@ -58,24 +66,70 @@ def _days(start: datetime, end: datetime) -> float:
     return round((end - start).total_seconds() / 86400, 1)
 
 
+@dataclass(frozen=True)
+class _Row:
+    """One ticket as the report sees it, whichever system it came from."""
+
+    key: str
+    summary: str
+    issue_type: str
+    priority: str
+    status: str
+    origin: str
+    opened_at: datetime
+    resolved_at: datetime | None
+    by_support: bool = False
+
+
+def _portal_rows(org: Organization, start: datetime, end: datetime) -> list[_Row]:
+    """The customer's own portal tickets (support app) that were active in
+    the month. Read live, not copied: they are already in this database."""
+    tickets = PortalTicket.objects.filter(organization=org, created_at__lt=end).filter(
+        Q(resolved_at__isnull=True) | Q(resolved_at__gte=start)
+    )
+    return [
+        _Row(
+            key=t.key,
+            summary=t.subject,
+            issue_type="Ticket",
+            priority=TicketPriority(t.priority).label,
+            status=CUSTOMER_STATUS[TicketStatus(t.status)],
+            origin=TicketOrigin.MANUAL,
+            opened_at=t.created_at,
+            resolved_at=t.resolved_at,
+            by_support=t.opened_by_type == AuthorType.STAFF,
+        )
+        for t in tickets
+    ]
+
+
 def month_activity(org: Organization, period: date) -> dict:
+    """A month's ticket figures and lists for one customer, from both
+    places tickets can live: records synced from JIRA (or the synthetic
+    seed), and tickets raised in the portal."""
     start, end = month_bounds(period)
-    synced = TicketSync.objects.filter(organization=org, period=period).exists()
-    active = list(
+    synced = (
+        TicketSync.objects.filter(organization=org, period=period).exists()
+        # A customer who uses portal tickets always has ticket data,
+        # including the plain fact of a month with none.
+        or PortalTicket.objects.filter(organization=org, created_at__lt=end).exists()
+    )
+    active: list = list(
         TicketRecord.objects.filter(organization=org, opened_at__lt=end).filter(
             Q(resolved_at__isnull=True) | Q(resolved_at__gte=start)
         )
     )
+    active += _portal_rows(org, start, end)
     opened = [t for t in active if t.opened_at >= start]
     resolved = [t for t in active if t.resolved_at is not None and t.resolved_at < end]
     open_at_end = [t for t in active if t.resolved_at is None or t.resolved_at >= end]
 
     priorities = sorted({t.priority or "Unset" for t in active}, key=_priority_rank)
 
-    def count(rows: Iterable[TicketRecord], priority: str) -> int:
+    def count(rows: Iterable, priority: str) -> int:
         return sum(1 for t in rows if (t.priority or "Unset") == priority)
 
-    def row(t: TicketRecord) -> dict:
+    def row(t) -> dict:
         return {
             "key": t.key,
             "summary": _plain(t.summary),
@@ -110,7 +164,12 @@ def month_activity(org: Organization, period: date) -> dict:
     return {
         "available": synced,
         "opened": len(opened),
-        "openedManual": sum(1 for t in opened if t.origin == TicketOrigin.MANUAL),
+        "openedManual": sum(
+            1
+            for t in opened
+            if t.origin == TicketOrigin.MANUAL and not getattr(t, "by_support", False)
+        ),
+        "openedBySupport": sum(1 for t in opened if getattr(t, "by_support", False)),
         "openedAutomated": sum(1 for t in opened if t.origin == TicketOrigin.AUTOMATED),
         "resolved": len(resolved),
         "openAtEnd": len(open_at_end),

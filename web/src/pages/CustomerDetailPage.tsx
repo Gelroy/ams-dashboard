@@ -16,6 +16,7 @@ import {
   updateOrgUser,
 } from '../api'
 import { CustomerAnalyticsSection } from '../components/CustomerAnalyticsSection'
+import { listTickets, STATUS_LABEL, titleCase, when, type Ticket } from '../supportApi'
 import { CustomerSystemsSection } from '../components/CustomerSystemsSection'
 import type {
   AmsLevel,
@@ -91,6 +92,9 @@ export function CustomerDetailPage() {
       </CollapsibleSection>
       <CollapsibleSection title="Analytics">
         <CustomerAnalyticsSection orgId={id} />
+      </CollapsibleSection>
+      <CollapsibleSection title="Support Tickets">
+        <SupportTicketsSection orgId={id} />
       </CollapsibleSection>
       <CollapsibleSection title="Patch History">
         <PatchHistorySection orgId={id} />
@@ -882,6 +886,84 @@ function PortalCell({
         </button>
       )}
     </span>
+  )
+}
+
+/** This customer's portal tickets: what is open, then the recent rest. */
+function SupportTicketsSection({ orgId }: { orgId: string }) {
+  const [tickets, setTickets] = useState<Ticket[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    listTickets({ organization: orgId, status: 'all' })
+      .then((r) => {
+        if (!cancelled) setTickets(r.results)
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [orgId])
+
+  if (error) return <div className="error-banner">{error}</div>
+  if (!tickets) return <div className="state-cell">Loading…</div>
+  if (tickets.length === 0) {
+    return (
+      <div className="state-cell">
+        No tickets yet. They appear here when this customer raises one in the portal, or when
+        staff open one for them from <Link to="/tickets">Tickets</Link>.
+      </div>
+    )
+  }
+  const active = tickets.filter((t) => t.status === 'open' || t.status === 'pending')
+  const rest = tickets.filter((t) => t.status !== 'open' && t.status !== 'pending').slice(0, 10)
+  return (
+    <>
+      <p className="meta" style={{ marginTop: 0 }}>
+        {active.length} open · {tickets.length - active.length} resolved or closed ·{' '}
+        <Link className="row-link" to={`/tickets?organization=${orgId}&status=all`}>
+          See all in the queue
+        </Link>
+      </p>
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th style={{ width: 100 }}>Ticket</th>
+            <th>Subject</th>
+            <th style={{ width: 90 }}>Priority</th>
+            <th style={{ width: 170 }}>Status</th>
+            <th style={{ width: 170 }}>Last activity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...active, ...rest].map((t) => (
+            <tr key={t.id} className={t.unread ? 'ticket-unread' : undefined}>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                <Link className="row-link" to={`/tickets/${t.id}`}>
+                  {t.key}
+                </Link>
+              </td>
+              <td>
+                {t.unread && <span className="unread-dot" title="New customer activity" />}
+                <Link className="row-link" to={`/tickets/${t.id}`}>
+                  {t.subject}
+                </Link>
+              </td>
+              <td>
+                <span className={`badge badge-priority-${t.priority}`}>{titleCase(t.priority)}</span>
+              </td>
+              <td>
+                <span className={`badge badge-ticket-${t.status}`}>{STATUS_LABEL[t.status]}</span>
+              </td>
+              <td>{when(t.last_activity_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   )
 }
 

@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from support import services
 from support.models import (
     ACTIVE_STATUSES,
+    CUSTOMER_STATUS,
     AuthorType,
     CommentKind,
     Notice,
@@ -33,14 +34,6 @@ from support.models import (
 from support.views import attachment_response
 
 from .scoping import PortalScopedMixin
-
-#: How each status reads to a customer.
-CUSTOMER_STATUS = {
-    TicketStatus.OPEN: "With AMS Support",
-    TicketStatus.PENDING: "Waiting for your reply",
-    TicketStatus.RESOLVED: "Resolved",
-    TicketStatus.CLOSED: "Closed",
-}
 
 
 def _event_text(body: str) -> str:

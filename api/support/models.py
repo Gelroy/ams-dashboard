@@ -29,6 +29,14 @@ class TicketStatus(models.TextChoices):
     CLOSED = "closed", "Closed"
 
 
+#: How each status reads to a customer, in the portal and in reports.
+CUSTOMER_STATUS = {
+    TicketStatus.OPEN: "With AMS Support",
+    TicketStatus.PENDING: "Waiting for your reply",
+    TicketStatus.RESOLVED: "Resolved",
+    TicketStatus.CLOSED: "Closed",
+}
+
 #: Statuses in which work is still going on.
 ACTIVE_STATUSES = [TicketStatus.OPEN, TicketStatus.PENDING]
 

@@ -17,7 +17,7 @@ TICKETS_BODY_V1 = (
 
 #: With the month's ticket activity when it has been synced, and the open
 #: counts as the fallback when it has not.
-TICKETS_BODY = (
+TICKETS_BODY_V2 = (
     "{#if tickets.month.available}\n"
     "During {report.period}, **{tickets.month.opened}** tickets were opened "
     "({tickets.month.openedManual} raised by your team, {tickets.month.openedAutomated} "
@@ -67,6 +67,19 @@ TICKETS_BODY = (
     "{#else}\n"
     + TICKETS_BODY_V1
     + "{/if}\n"
+)
+
+_V2_OPENED = "{tickets.month.openedAutomated} raised automatically by monitoring)"
+assert TICKETS_BODY_V2.count(_V2_OPENED) == 1
+
+#: As V2, and says when AMS Support opened tickets on the customer's
+#: behalf, which portal tickets made possible. Migration 0008 upgrades
+#: templates still exactly on V2.
+TICKETS_BODY = TICKETS_BODY_V2.replace(
+    _V2_OPENED,
+    "{tickets.month.openedAutomated} raised automatically by monitoring"
+    "{#if tickets.month.openedBySupport}, {tickets.month.openedBySupport} opened by AMS "
+    "Support on your behalf{/if})",
 )
 
 DEFAULT_SECTIONS = [
@@ -191,6 +204,7 @@ TAG_REFERENCE = [
     ("tickets.summary", "Written summary of the month's tickets"),
     ("tickets.month.available", "True when the month's tickets have been synced"),
     ("tickets.month.opened", "Tickets opened in the month (also openedManual, openedAutomated)"),
+    ("tickets.month.openedBySupport", "Tickets AMS Support opened on the customer's behalf"),
     ("tickets.month.resolved", "Tickets resolved in the month"),
     ("tickets.month.openAtEnd", "Tickets still open at the end of the month"),
     ("tickets.month.carriedOver", "Active tickets that were opened before the month"),

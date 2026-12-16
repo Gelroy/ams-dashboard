@@ -1748,3 +1748,117 @@ def test_table_columns_never_break_a_word_when_the_page_allows():
     assert abs(sum(_column_widths([["A", "B"], ["1", "2"]], 2, width)) - width) < 0.01
     crowded = [[f"Averyveryverylongheading{n}" for n in range(12)]]
     assert abs(sum(_column_widths(crowded, 12, width)) - width) < 0.01
+
+
+# ── 16. Portal tickets in the report ───────────────────────────────────
+
+
+def _portal_ticket(org, account, subject, *, when, by_staff=False, **kw):
+    from support import services as support
+    from support.models import Ticket
+
+    actor = (
+        support.Actor("staff", "Tess", "tech@imt.ca")
+        if by_staff
+        else support.Actor("customer", "User 1", account.email_lower, account)
+    )
+    made = support.open_ticket(org, actor, subject=subject, description="d", **kw)
+    Ticket.objects.filter(pk=made.pk).update(created_at=when)
+    return Ticket.objects.get(pk=made.pk)
+
+
+def test_portal_tickets_appear_in_the_months_report(world):
+    from support import services as support
+    from support.models import Ticket
+
+    a, acct = world["org_a"], world["acct_a"]
+    staff_actor = support.Actor("staff", "Tess", "tech@imt.ca")
+    fixed = _portal_ticket(a, acct, "ALPHA printer down", when=at(5), priority="urgent")
+    support.update_ticket(fixed, staff_actor, status="resolved")
+    Ticket.objects.filter(pk=fixed.pk).update(resolved_at=at(7))
+    waiting = _portal_ticket(a, acct, "ALPHA slow reports", when=at(12))
+    support.add_comment(waiting, staff_actor, body="Which report?", status="pending")
+    _portal_ticket(a, acct, "ALPHA cert expiring", when=at(20), by_staff=True)
+    _portal_ticket(a, acct, "ALPHA from November", when=at(3, 11))
+    hidden = _portal_ticket(a, acct, "ALPHA deleted", when=at(9))
+    hidden.deleted_at = timezone.now()
+    hidden.save(update_fields=["deleted_at"])
+    _portal_ticket(world["org_b"], world["acct_b"], "BRAVO login", when=at(6))
+
+    m = tickets.month_activity(a, OCT)
+    # No JIRA sync ran: using portal tickets is enough for the section to be on.
+    assert m["available"] is True
+    assert (m["opened"], m["resolved"], m["openAtEnd"]) == (3, 1, 2)
+    assert (m["openedManual"], m["openedAutomated"], m["openedBySupport"]) == (2, 0, 1)
+    assert [r["summary"] for r in m["resolvedList"]] == ["ALPHA printer down"]
+    assert m["resolvedList"][0]["priority"] == "Urgent"
+    # Statuses are in the customer's words, as in the portal.
+    assert {r["summary"]: r["status"] for r in m["openList"]} == {
+        "ALPHA slow reports": "Waiting for your reply",
+        "ALPHA cert expiring": "With AMS Support",
+    }
+    assert [p["priority"] for p in m["byPriority"]] == ["Urgent", "Normal"]
+    text = str(m)
+    assert "BRAVO" not in text and "deleted" not in text and "November" not in text
+
+    report = services.generate(a, OCT)
+    body = tickets_body(report)
+    assert "1 opened by AMS Support on your behalf)" in body
+    assert "| ALPHA printer down | Urgent |" in body and "BRAVO" not in str(report.sections)
+    # The other customer's report shows only their own ticket.
+    assert "ALPHA" not in str(tickets.month_activity(world["org_b"], OCT))
+
+
+def test_portal_and_synced_tickets_are_reported_together(world):
+    tickets.store_tickets(world["org_a"], OCT, [ticket("JIRA-1", at(4), at(6), priority="High")])
+    _portal_ticket(world["org_a"], world["acct_a"], "Portal one", when=at(10), priority="high")
+    m = tickets.month_activity(world["org_a"], OCT)
+    assert (m["opened"], m["resolved"], m["openAtEnd"]) == (2, 1, 1)
+    assert m["byPriority"] == [{"priority": "High", "opened": 2, "resolved": 1, "openAtEnd": 1}]
+    assert m["openedBySupport"] == 0
+
+
+def test_a_customer_with_no_tickets_anywhere_keeps_the_fallback(world):
+    _portal_ticket(world["org_b"], world["acct_b"], "BRAVO only", when=at(6))
+    m = tickets.month_activity(world["org_a"], OCT)
+    assert m["available"] is False and m["openedBySupport"] == 0
+    # A portal ticket opened after the month does not switch that month on.
+    _portal_ticket(world["org_a"], world["acct_a"], "Later", when=at(2, 11))
+    assert tickets.month_activity(world["org_a"], OCT)["available"] is False
+    assert tickets.month_activity(world["org_a"], date(2026, 11, 1))["available"] is True
+
+
+def test_ai_request_includes_portal_ticket_titles_of_that_customer_only(world, claude):
+    _portal_ticket(world["org_a"], world["acct_a"], "ALPHA portal ticket", when=at(8))
+    _portal_ticket(world["org_b"], world["acct_b"], "BRAVO portal ticket", when=at(8))
+    services.write_ai_summary(services.generate(world["org_a"], OCT))
+    sent = str(claude.requests[0])
+    assert "ALPHA portal ticket" in sent and "BRAVO" not in sent
+    assert "ann@alpha.example.com" not in sent and "User 1" not in sent
+
+
+def test_second_shipped_ticket_section_is_upgraded_only_where_unedited():
+    from importlib import import_module
+
+    from django.apps import apps
+
+    from reports.defaults import TICKETS_BODY_V2
+
+    migration = import_module("reports.migrations.0008_ticket_section_support")
+    shipped = ReportTemplate.objects.get()
+    shipped.sections = [
+        {**x, "body": TICKETS_BODY_V2} if x["key"] == "tickets" else x for x in shipped.sections
+    ]
+    shipped.save()
+    edited = ReportTemplate.objects.create(
+        name="Edited",
+        sections=[{"key": "tickets", "title": "Tickets", "body": TICKETS_BODY_V2 + "Ours.\n"}],
+    )
+    migration.upgrade(apps, None)
+    shipped.refresh_from_db()
+    edited.refresh_from_db()
+    assert next(x for x in shipped.sections if x["key"] == "tickets")["body"] == TICKETS_BODY
+    assert edited.sections[0]["body"].endswith("Ours.\n")
+    assert "openedBySupport" in TICKETS_BODY and "openedBySupport" not in TICKETS_BODY_V2
+    assert templating.validate(TICKETS_BODY) is None
+
