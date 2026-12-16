@@ -34,6 +34,11 @@ env = environ.Env(
     # nothing; "ses" sends through Amazon SES from PORTAL_EMAIL_FROM.
     PORTAL_EMAIL_MODE=(str, "log"),
     PORTAL_EMAIL_FROM=(str, ""),
+    # Support tickets: the mailbox(es) told about new tickets and customer
+    # replies. Empty = staff are not emailed. DASHBOARD_HOST is only used
+    # to put a link to the ticket in those emails.
+    SUPPORT_NOTIFY_EMAILS=(list, []),
+    DASHBOARD_HOST=(str, ""),
     # Anthropic API key for AI-drafted ticket summaries in monthly reports.
     # Empty (default) = the feature is off and nothing is sent anywhere.
     ANTHROPIC_API_KEY=(str, ""),
@@ -66,6 +71,10 @@ PORTAL_MFA_ISSUER = env("PORTAL_MFA_ISSUER")
 REPORTS_BUCKET = env("REPORTS_BUCKET")
 REPORTS_LOCAL_DIR = BASE_DIR / "var" / "reports"
 PORTAL_EMAIL_FROM = env("PORTAL_EMAIL_FROM")
+SUPPORT_NOTIFY_EMAILS = sorted(
+    {e.strip().lower() for e in env("SUPPORT_NOTIFY_EMAILS") if "@" in e}
+)
+DASHBOARD_HOST = env("DASHBOARD_HOST").strip().lower()
 # "unset" is the placeholder the stack writes into a new secret.
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY").strip()
 if ANTHROPIC_API_KEY.lower() == "unset":

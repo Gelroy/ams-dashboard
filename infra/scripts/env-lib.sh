@@ -79,6 +79,9 @@ build_context_flags() {
     if [[ -n "${PORTAL_EMAIL_FROM:-}" ]]; then
       CONTEXT_FLAGS+=(-c "portal_email_from=$PORTAL_EMAIL_FROM")
     fi
+    if [[ -n "${SUPPORT_NOTIFY_EMAILS:-}" ]]; then
+      CONTEXT_FLAGS+=(-c "support_notify_emails=$SUPPORT_NOTIFY_EMAILS")
+    fi
     if [[ "${REPORTS_AI_SUMMARY:-false}" == "true" ]]; then
       CONTEXT_FLAGS+=(-c reports_ai_summary=true)
     fi

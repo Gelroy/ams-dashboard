@@ -60,10 +60,29 @@ export interface Ticket {
   closed_at: string | null
 }
 
+/** One email about the ticket: sent, or only recorded while sending is off. */
+export interface TicketNotification {
+  id: string
+  audience: 'customer' | 'staff'
+  reason: 'opened' | 'reply' | 'file' | 'status'
+  email: string
+  status: 'sent' | 'logged' | 'failed'
+  detail: string
+  created_at: string
+}
+
+export const NOTIFY_REASON: Record<TicketNotification['reason'], string> = {
+  opened: 'Ticket opened',
+  reply: 'Reply',
+  file: 'File added',
+  status: 'Status changed',
+}
+
 export interface TicketDetail extends Ticket {
   description: string
   comments: TicketComment[]
   attachments: TicketAttachment[]
+  notifications: TicketNotification[]
 }
 
 export interface TicketSummary {

@@ -111,7 +111,14 @@ Optional context:
                               sender; the address or its domain must be a
                               verified SES identity in this account.
                               Unset (default): nothing is sent — intended
-                              recipients are only recorded.
+                              recipients are only recorded. Ticket emails
+                              (below) use the same sender and switch.
+  - support_notify_emails   : comma-separated staff mailbox(es) told when a
+                              customer opens a ticket or replies to an
+                              unassigned one. Unset (default): staff are
+                              not emailed about tickets. Customers are told
+                              about replies either way. Needs
+                              portal_enabled.
   - reports_schedule_day    : day of the month (1-28) on which a scheduled
                               task creates last month's draft reports, at
                               09:00 UTC. It only creates drafts that do not
@@ -266,6 +273,18 @@ class AmsDashboardStack(cdk.Stack):
         portal_email_from = str(self.node.try_get_context("portal_email_from") or "").strip()
         if portal_email_from and not portal_enabled:
             raise ValueError("portal_email_from needs portal_enabled=true.")
+        support_notify_emails = [
+            e.strip().lower()
+            for e in str(self.node.try_get_context("support_notify_emails") or "").split(",")
+            if e.strip()
+        ]
+        if support_notify_emails and not portal_enabled:
+            raise ValueError("support_notify_emails needs portal_enabled=true.")
+        for address in support_notify_emails:
+            if "@" not in address or " " in address:
+                raise ValueError(
+                    f"support_notify_emails: '{address}' is not an email address."
+                )
         reports_ai_summary = (
             str(self.node.try_get_context("reports_ai_summary") or "").lower() == "true"
         )
@@ -680,6 +699,9 @@ class AmsDashboardStack(cdk.Stack):
                     "REPORTS_BUCKET": reports_bucket.bucket_name,
                     "PORTAL_EMAIL_MODE": "ses" if portal_email_from else "log",
                     "PORTAL_EMAIL_FROM": portal_email_from,
+                    "SUPPORT_NOTIFY_EMAILS": ",".join(support_notify_emails),
+                    # Only used for the link in ticket emails to staff.
+                    "DASHBOARD_HOST": domain_name,
                 }
             )
         if domain_name:

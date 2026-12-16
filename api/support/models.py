@@ -6,6 +6,8 @@
   TicketAttachment  a file on a ticket, stored privately and streamed
                     through the API after an ownership check
   Notice            a message staff post to one customer's portal
+  TicketNotification  an email sent (or, with sending off, recorded)
+                    when a ticket changed
   TicketCounter     the source of the readable SUP-nnnn numbers
 
 Everything a customer can reach is scoped to their own organization
@@ -36,6 +38,9 @@ CUSTOMER_STATUS = {
     TicketStatus.RESOLVED: "Resolved",
     TicketStatus.CLOSED: "Closed",
 }
+
+#: What customers see as the author of anything staff write.
+STAFF_PUBLIC_NAME = "AMS Support"
 
 #: Statuses in which work is still going on.
 ACTIVE_STATUSES = [TicketStatus.OPEN, TicketStatus.PENDING]
@@ -162,6 +167,44 @@ class TicketAttachment(models.Model):
     class Meta:
         db_table = "support_ticket_attachments"
         ordering = ["created_at", "id"]
+
+
+class Audience(models.TextChoices):
+    CUSTOMER = "customer", "Customer"
+    STAFF = "staff", "Staff"
+
+
+class NotifyReason(models.TextChoices):
+    OPENED = "opened", "Ticket opened"
+    REPLY = "reply", "Reply"
+    FILE = "file", "File added"
+    STATUS = "status", "Status changed"
+
+
+class TicketNotification(models.Model):
+    """One email about a ticket to one address: sent, or only recorded
+    while email sending is off. Staff see this trail; customers never do."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="notifications")
+    comment = models.ForeignKey(
+        TicketComment, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    audience = models.CharField(max_length=8, choices=Audience.choices)
+    reason = models.CharField(max_length=8, choices=NotifyReason.choices)
+    portal_account = models.ForeignKey(
+        "portal.PortalAccount", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    email = models.TextField()
+    #: reports.models.NotificationStatus: sent / logged / failed.
+    status = models.CharField(max_length=12)
+    detail = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "support_ticket_notifications"
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["ticket", "email", "created_at"])]
 
 
 class NoticeSeverity(models.TextChoices):

@@ -8,6 +8,7 @@ import {
   downloadTicketFile,
   fileSize,
   getTicket,
+  NOTIFY_REASON,
   PRIORITIES,
   STATUS_LABEL,
   titleCase,
@@ -231,6 +232,36 @@ export function TicketDetailPage() {
               </button>
               <input ref={file} type="file" hidden onChange={(e) => upload(e.target.files?.[0])} />
             </div>
+          </div>
+
+          <div className="detail-section">
+            <h3 className="section-title">Emails</h3>
+            {ticket.notifications.length === 0 ? (
+              <p className="meta">
+                Nobody has been emailed about this ticket. Internal notes are never emailed.
+              </p>
+            ) : (
+              <ul className="notify-list">
+                {ticket.notifications.map((n) => (
+                  <li key={n.id}>
+                    <span className={`badge badge-notify-${n.status}`} title={n.detail}>
+                      {n.status === 'sent' ? 'Sent' : n.status === 'failed' ? 'Failed' : 'Not sent'}
+                    </span>
+                    <span>
+                      {NOTIFY_REASON[n.reason]} · to {n.email}
+                      <span className="meta">
+                        {' '}
+                        · {n.audience === 'staff' ? 'Staff' : 'Customer'} · {when(n.created_at)}
+                      </span>
+                      {n.status === 'failed' && <div className="meta">{n.detail}</div>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="meta">
+              Emails name the ticket and link to it. They never include what the ticket says.
+            </p>
           </div>
         </div>
 

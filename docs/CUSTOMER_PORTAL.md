@@ -135,8 +135,8 @@ invited)`. Mandatory MFA is recommended for the customer pool.
   email on approval (the `ams_report` flag picks recipients). See §11.
 - **Phase 3 — Tickets & alerts.** First version built 2026-12-15: tickets
   with a thread, files and a status workflow, a staff queue in the
-  dashboard, and notices staff post to a customer. See §12. Not yet: the
-  JIRA mirror, email, SLAs.
+  dashboard, and notices staff post to a customer. See §12. Ticket emails were added
+  2026-12-16. Not yet: the JIRA mirror, SLAs.
 - **Phase 4 — Move home.** Deploy the same stack to the company account
   (real orgs/users already there; portal tables start empty), invite
   real users, cut over from JSM.
@@ -761,17 +761,16 @@ opening a ticket does not clear the flag.
 - **Notices are per customer.** There is no "all customers" broadcast
   yet. They show from their publish time until they expire or are
   removed.
-- **No email in this version.** Nothing is sent when a ticket is opened
-  or answered; people see changes when they open the portal or the
-  queue. Email is `log` mode everywhere anyway (§11).
+- ~~**No email in this version.**~~ Ticket emails were added on
+  2026-12-16; see "Ticket emails" below.
 - **Deleting a ticket hides it** (soft delete) from the queue and the
   portal. Its files stay in the bucket: the API has no delete rights
   there by design.
 
 ### Tests
 
-`cd api && .venv/bin/pytest` — 262 tests, 41 of them in
-`support/tests.py`. The existing route walkers in `portal/tests.py`
+`cd api && .venv/bin/pytest` — 288 tests, 41 of them in
+`support/tests.py` and 26 in `support/test_notifications.py`. The existing route walkers in `portal/tests.py`
 automatically cover the new endpoints (every staff path refuses a
 customer token; every portal path uses portal authentication).
 
@@ -791,8 +790,10 @@ rendered while signed in.
 
 ### Open / not built yet
 
-- **Email** on ticket updates, and a way for staff to be told about new
-  tickets without watching the queue.
+- ~~**Email** on ticket updates, and a way for staff to be told about
+  new tickets without watching the queue.~~ Built 2026-12-16 (below).
+  Remaining: a real send (needs a verified SES identity), a per-person
+  opt-out, and a reminder for tickets left waiting on the customer.
 - **JIRA mirror**, SLAs and response-time targets, approvals,
   email-to-ticket, canned responses, reporting, importing history.
 - **A support role** below dashboard admin.
@@ -817,4 +818,70 @@ rendered while signed in.
 Both deployed 2026-12-15: migration `reports.0008` applied, live smoke
 still 85/85. Neither has a live check of its own; they are covered by
 five unit tests, three of whose guards were mutation-checked.
+
+### Ticket emails (2026-12-16)
+
+`api/support/notifications.py`. People are emailed when the other side
+does something they can see on a ticket. The same switch as the report
+emails decides whether anything is really sent: `PORTAL_EMAIL_FROM` set
+means Amazon SES, unset means nothing is sent and each intended email is
+only recorded. `personal-dev` is unset.
+
+**What an email says.** The ticket number, its status and a link, and
+nothing else: never the subject, a message or a file. The reader signs
+in to see the ticket. Emails to staff also name the customer and the
+priority, and link to the dashboard instead of the portal. Customers are
+never shown a staff name or address: the sender is "AMS Support".
+
+**Who is told.**
+
+| Change | Told |
+|---|---|
+| Customer opens a ticket | The support mailbox (`SUPPORT_NOTIFY_EMAILS`) |
+| Customer replies or adds a file | The assignee if that is a staff address, otherwise the support mailbox |
+| Support opens a ticket for a customer | Every active portal user at that customer |
+| Support replies, adds a file or changes the status | The people at that customer who are on the ticket: whoever opened it and anyone who replied |
+| Internal note or internal file | Nobody |
+| Customer marks it resolved; priority changes | Nobody |
+
+Only people who can sign in right now are emailed (active account, user
+and customer not removed), and only ever people at the ticket's own
+customer. An assignee counts as a staff address when it is in a staff
+email domain, is a Staff record, or is in the support mailbox list; any
+other address is not emailed and the mailbox is used instead. With no
+mailbox set and no assignee, staff are not emailed.
+
+**Quiet period.** A reply or a file within 15 minutes of the last email
+to the same person about the same ticket, while that side still has not
+opened the ticket, is not announced again. Posting a reply and then
+attaching three files is one email. Status changes are always announced.
+
+**Details.**
+
+- A change is announced only after it is committed, so a change that
+  fails is never emailed.
+- A failure to send, or any error while working out recipients, is
+  logged and never breaks the ticket action. A failed send is recorded
+  as failed and does not count as having told the person.
+- Each email is a `TicketNotification` row (migration `support.0002`).
+  Staff see the trail on the ticket page under "Emails"; it is in no
+  portal response.
+- Settings: `SUPPORT_NOTIFY_EMAILS` (context `support_notify_emails`,
+  comma-separated) and `DASHBOARD_HOST` (set by the stack from
+  `domain_name`, used only for the link). SES permission is unchanged:
+  still one statement tied to the single sender address.
+
+**Tests.** 26 in `support/test_notifications.py` (288 in all), three in
+the CDK suite (46), three live smoke checks. Seventeen guards were
+mutation-checked: sixteen removals each failed a test; the seventeenth
+("status changes ignore the quiet period") is protected twice, so
+removing one of the two changes nothing.
+
+Deployed to `personal-dev` 2026-12-16: migration `support.0002` applied,
+live smoke 88/88. In `personal-dev` no email is sent; the smoke check
+reads the recorded trail. A real send has not been tried.
+
+**Decisions worth a second look before real customers.** Customer names
+appear in the subject of emails to the support mailbox. The quiet period
+is fixed at 15 minutes. There is no per-person opt-out.
 

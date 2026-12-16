@@ -1056,3 +1056,21 @@
 .file-chip {
   text-align: left;
 }
+
+/* Ticket page: who was emailed. */
+.notify-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.notify-list li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.notify-list .badge {
+  white-space: nowrap;
+  flex: none;
+}

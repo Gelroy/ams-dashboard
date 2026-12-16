@@ -407,6 +407,45 @@ def test_email_sender_turns_on_ses_limited_to_that_address():
     )
 
 
+def _api_env(template) -> dict:
+    env = {}
+    for task in template.find_resources("AWS::ECS::TaskDefinition").values():
+        for container in task["Properties"]["ContainerDefinitions"]:
+            for item in container.get("Environment", []):
+                if isinstance(item["Value"], str):
+                    env.setdefault(item["Name"], set()).add(item["Value"])
+    return env
+
+
+def test_staff_are_not_emailed_about_tickets_by_default(dev_template):
+    env = _api_env(dev_template)
+    assert env["SUPPORT_NOTIFY_EMAILS"] == {""}
+    assert env["DASHBOARD_HOST"] == {DOMAIN_CONTEXT["domain_name"]}
+
+
+def test_support_mailbox_reaches_the_containers_without_widening_ses():
+    template = synth(
+        {
+            **DOMAIN_CONTEXT,
+            "portal_email_from": "support@ams.example.com",
+            "support_notify_emails": "Support@ams.example.com, oncall@ams.example.com",
+        }
+    )
+    assert _api_env(template)["SUPPORT_NOTIFY_EMAILS"] == {
+        "support@ams.example.com,oncall@ams.example.com"
+    }
+    # Still one statement, still tied to the one sender address.
+    (stmt,) = _statements(template, "ses:")
+    assert stmt["Condition"] == {"StringEquals": {"ses:FromAddress": "support@ams.example.com"}}
+
+
+def test_support_mailbox_must_be_addresses_and_needs_the_portal():
+    with pytest.raises(ValueError, match="not an email address"):
+        synth({**DOMAIN_CONTEXT, "support_notify_emails": "support"})
+    with pytest.raises(ValueError, match="support_notify_emails"):
+        synth({"create_vpc": "true", "support_notify_emails": "support@ams.example.com"})
+
+
 def test_no_reports_bucket_without_the_portal(prod_template):
     prod_template.resource_count_is("AWS::S3::Bucket", 0)
     assert "REPORTS_BUCKET" not in str(prod_template.find_resources("AWS::ECS::TaskDefinition"))

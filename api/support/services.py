@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from functools import partial
 from pathlib import PurePosixPath
 
 from django.db import transaction
@@ -27,9 +28,12 @@ from django.utils import timezone
 from customers.models import Organization
 from reports import storage
 
+from . import notifications
 from .models import (
+    STAFF_PUBLIC_NAME,  # noqa: F401 — re-exported for the portal views
     AuthorType,
     CommentKind,
+    NotifyReason,
     Ticket,
     TicketAttachment,
     TicketComment,
@@ -42,9 +46,6 @@ MAX_SUBJECT = 200
 MAX_BODY = 20_000
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 MAX_ATTACHMENTS_PER_TICKET = 30
-#: What customers see as the author of anything staff write.
-STAFF_PUBLIC_NAME = "AMS Support"
-
 #: Extension → the content type we serve it with. Nothing that a browser
 #: would run or render as a page; downloads are always sent as attachments.
 ALLOWED_TYPES = {
@@ -143,6 +144,27 @@ def _touch(ticket: Ticket, actor: Actor) -> None:
         ticket.customer_unread, ticket.staff_unread = False, True
 
 
+def _waiting(ticket: Ticket, actor: Actor) -> bool:
+    """Has the other side already got news on this ticket they have not
+    looked at? Read before _touch(); see notifications.QUIET."""
+    return ticket.customer_unread if actor.is_staff else ticket.staff_unread
+
+
+def _announce(ticket: Ticket, actor: Actor, reason: str, *, comment=None, waiting=False) -> None:
+    """Email the other side once this change is committed. Never before:
+    a rolled-back change must not be announced."""
+    transaction.on_commit(
+        partial(
+            notifications.ticket_changed,
+            ticket.pk,
+            by_staff=actor.is_staff,
+            reason=str(reason),
+            comment_id=comment.pk if comment else None,
+            already_waiting=waiting,
+        )
+    )
+
+
 def _set_status(ticket: Ticket, status: str, actor: Actor) -> bool:
     if status == ticket.status:
         return False
@@ -178,6 +200,7 @@ def open_ticket(
         customer_unread=actor.is_staff,
         staff_unread=not actor.is_staff,
     )
+    _announce(ticket, actor, NotifyReason.OPENED)
     return ticket
 
 
@@ -207,7 +230,8 @@ def add_comment(
     )
     if internal:
         ticket.save(update_fields=["updated_at"])  # nothing the customer can notice
-        return comment
+        return comment  # and nothing is emailed to anyone
+    waiting = _waiting(ticket, actor)
     _touch(ticket, actor)
     if actor.is_staff:
         if status:
@@ -215,6 +239,7 @@ def add_comment(
     else:
         _set_status(ticket, TicketStatus.OPEN, actor)
     ticket.save()
+    _announce(ticket, actor, NotifyReason.REPLY, comment=comment, waiting=waiting)
     return comment
 
 
@@ -238,11 +263,16 @@ def update_ticket(ticket: Ticket, actor: Actor, **changes) -> Ticket:
             ticket.priority = new
             _event(ticket, actor, f"Priority changed from {old} to {TicketPriority(new).label}.")
             visible = True
+    status_changed = False
     if changes.get("status") is not None:
-        visible |= _set_status(ticket, _choice(changes["status"], TicketStatus, "status"), actor)
-    if visible:
+        status_changed = _set_status(
+            ticket, _choice(changes["status"], TicketStatus, "status"), actor
+        )
+    if visible or status_changed:
         _touch(ticket, actor)
     ticket.save()
+    if status_changed:
+        _announce(ticket, actor, NotifyReason.STATUS)
     return ticket
 
 
@@ -318,10 +348,12 @@ def add_attachment(
         attachment.save()
         if not internal:
             locked = Ticket.objects.select_for_update().get(pk=ticket.pk)
+            waiting = _waiting(locked, actor)
             _touch(locked, actor)
             if not actor.is_staff:
                 _set_status(locked, TicketStatus.OPEN, actor)
             locked.save()
+            _announce(locked, actor, NotifyReason.FILE, waiting=waiting)
     return attachment
 
 

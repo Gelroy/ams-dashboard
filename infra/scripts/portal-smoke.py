@@ -534,6 +534,24 @@ def main() -> int:
         s.check("customer marks the ticket as fixed",
                 st == 200 and done_t["status"] == "resolved", f"{st}")
 
+        # Ticket emails. Whether anything is really sent depends on the
+        # environment (PORTAL_EMAIL_FROM); the trail is recorded either way.
+        st, trail_t = dash.call("GET", surl, token=staff_token)
+        trail = (trail_t or {}).get("notifications") or []
+        to_customer = [n for n in trail if n["audience"] == "customer"]
+        s.check("the public reply was announced to the customer, once, and only to them",
+                st == 200 and [(n["email"], n["reason"]) for n in to_customer] == [(customer_email, "reply")]
+                and to_customer[0]["status"] in ("logged", "sent"),
+                f"{st} {[(n['audience'], n['reason'], n['status']) for n in trail]}")
+        st, other_trail = dash.call("GET", f"{ST}{(theirs_t or {}).get('id')}/", token=staff_token)
+        s.check("another customer's ticket was not announced to this customer",
+                st == 200
+                and customer_email not in json.dumps((other_trail or {}).get("notifications")),
+                f"{st}")
+        st, seen_t = portal.call("GET", f"{T}/{mine_t['id']}", token=cust_token)
+        s.check("the customer cannot see who was emailed",
+                st == 200 and "notifications" not in seen_t, f"{st}")
+
         made_notices = []
         for target, label in ((org, "mine"), (other_org, "other")):
             st, n = dash.call("POST", "/api/notices/", token=staff_token, body={

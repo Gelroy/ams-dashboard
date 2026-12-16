@@ -99,6 +99,19 @@ def _ticket(t: Ticket, *, detail: bool = False) -> dict:
             for c in t.comments.all()
         ]
         data["attachments"] = [_attachment(a) for a in t.attachments.all()]
+        # The email trail. Staff only: it holds other people's addresses.
+        data["notifications"] = [
+            {
+                "id": str(n.id),
+                "audience": n.audience,
+                "reason": n.reason,
+                "email": n.email,
+                "status": n.status,
+                "detail": n.detail,
+                "created_at": n.created_at,
+            }
+            for n in t.notifications.all()
+        ]
     return data
 
 
